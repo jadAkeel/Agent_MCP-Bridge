@@ -1,17 +1,21 @@
-#Agent MCP Bridge
+# Agent MCP Bridge
 
-An MCP server that lets Codex and Claude Code hand bounded tasks to OpenCode agents, such as a reviewer, a builder, or a debugger, while the client stays the planner, reviewer, and only integrator. Both clients can use the same bridge on the same repository at the same time: locks and the provider limit are shared.
+Agent MCP Bridge is a local Node.js server that lets Codex and Claude Code delegate coding tasks to OpenCode through the Model Context Protocol (MCP). It keeps concurrent edits in separate Git worktrees and stores job progress in SQLite.
 
-The client decides. The bridge enforces scope, isolation, and review. OpenCode agents execute.
+Suppose one worker updates a parser while another writes tests. Each gets a list of files it can edit. The bridge checks their changes against those lists and lets the reviewer inspect each patch before it reaches the target branch.
 
-## What it gives you
+[Quick start](#quick-start) · [Installation](#install) · [Integration guide](docs/USER_GUIDE.md#9-reviewing-and-integrating-changes) · [CI results](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/workflows/ci.yml)
 
-- **Delegation with limits.** Each write job carries a Scope Contract; any change outside it is rejected.
-- **Isolation.** Writers work in their own Git worktree, never in your checkout.
-- **Review before merge.** The client previews the exact patch, then integrates it with a single-use receipt.
-- **Parallel work.** Independent jobs run at the same time, capped by a provider limit.
-- **Durability.** Jobs, locks, and results survive crashes in per-project SQLite state.
-- **Long batches.** Queued jobs can name fallback models and attempts, detect silent rate limits and pause that model, wait for free memory, stop stalled agents, run exact self-check commands, and land new-file-only patches with a commit by themselves; providers can be paused and all agents capped at runtime ([USER_GUIDE section 8](docs/USER_GUIDE.md#long-batches-in-the-queue)).
+## How a change moves through the bridge
+
+1. **Set the scope.** The client names the files the worker can change, protected paths and the validation command. The [scope checks](lib/scope-contract.js) reject edits outside the contract.
+2. **Run the task.** The [queue](lib/queue/store.js) records job state. Project locks coordinate overlapping work, and provider limits apply across clients. Each writer works in a [separate checkout](lib/worktrees.js).
+3. **Review the patch.** A [dry run](lib/integration-preview.js) produces a patch and a single-use receipt. The reviewer can inspect the diff before approving it.
+4. **Apply and validate.** The [integration step](lib/integration-apply.js) checks the receipt and rejects stale previews. Validation runs against the resulting changes.
+
+For longer jobs, the [queue worker](#unattended-runs) supports retries, fallback models, provider pauses and optional automatic integration for eligible new files. See [batch controls](docs/USER_GUIDE.md#long-batches-in-the-queue) for the conditions.
+
+Use trusted repositories. Read lists guide workers, while edit checks enforce the allowed paths. A Git worktree does not provide operating-system isolation. Review the [safety model](docs/USER_GUIDE.md#4-the-safety-model) before enabling workers.
 
 ## Requirements
 
@@ -34,7 +38,7 @@ a CI matrix definition alone is not a passing native check.
 
 ## Install
 
-The source is available on GitHub. After installing Node, Git, OpenCode **1.18.32**
+The source is available on GitHub. After installing Node, Git, a supported OpenCode version
 and at least one supported client, obtain a source checkout and run the installer.
 These commands work in PowerShell (Windows 11) or a terminal (Linux/macOS):
 
@@ -206,9 +210,11 @@ A bridge lives only as long as its MCP client, so a batch of hundreds of queued 
 
 ## Status
 
-- Production-tested: the owner's daily use from Codex and Claude Code on Windows 11, and the release gate `npm run test:release`.
-- Not tested: macOS and Linux, and a fresh-machine setup by a second developer. ONBOARDING was checked in a scratch setup on the owner's machine.
-- A release builds from a fresh clone at any path (log.md B-037, covered by `tests/review-b037-portable-release.js`); a new install starts on the checkout, pinned by hash, and moves to a release as ONBOARDING step 15 describes.
+The maintainer uses the bridge with Codex and Claude Code on Windows 11. The [CI matrix](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/workflows/ci.yml) runs automated checks on Windows, Linux and macOS. Check individual jobs for the Node.js version you use.
+
+The [18 November run](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/runs/44406114614) passed eight of nine jobs. The Windows job on Node.js 24 reported an MCP request timeout during the robustness suite. Automated checks do not establish that a new user can complete setup with a live provider on every platform.
+
+The [portable release test](tests/review-b037-portable-release.js) covers building a release from a fresh clone. See [onboarding](docs/ONBOARDING.md) for switching from a checkout to a pinned release.
 
 ## Documentation
 
