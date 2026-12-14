@@ -10,3 +10,4 @@ opencode/cortexkit-server-package.json -text
 skills/** text eol=lf
 vendor/delegate-skills/** text eol=lf
 skill-package-manifest.json text eol=lf
+adapters/codex-background-submit/opencode-submit.patch text eol=lf
