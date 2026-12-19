@@ -1,15 +1,15 @@
 ---
 name: bridge-delegate-codex
-description: Execute one bounded sequential Light task with the explicitly enabled Codex external runner through Agent MCP Bridge. Use after bridge-plan selects an authorized Codex route; preserves common ownership and review controls.
+description: "Execute bounded Bridge Direct or Bridge Queue tasks with the explicitly enabled Codex external runner ONLY when the user explicitly requests Agent MCP Bridge. Use after bridge-plan selects an authorized Codex route; do not use for ordinary Codex delegation (use codex-delegate instead)."
 license: MIT
 metadata:
   version: "1.0.0"
 ---
 
-# Managed Codex Light delegate
+# Managed Codex Bridge delegate
 
 Adapted from the reviewed delegate-skills brief/report workflow. Invoke the existing
-`run_opencode_agent` with `executionMode: "light"` and
+`run_opencode_agent` (Bridge Direct) or `enqueue_opencode_job` (Bridge Queue) with
 `scopeContract.modelRequirement` naming the authorized `codex` provider/model/variant.
 The bridge must already explicitly enable `codex` in external runners and allowlist the
 exact model. Installing this skill does not enable a runner, choose a model or authorize

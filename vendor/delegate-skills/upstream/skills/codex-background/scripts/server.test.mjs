@@ -27,6 +27,11 @@ function result(code = 0) {
 if (spec.mode === 'usage') process.exit(2);
 if (spec.mode === 'missing') process.exit(0);
 if (spec.earlyResult) writeFileSync(join(out, 'result.json'), 'early opaque report');
+if (spec.gated) {
+  for (let i = 0; i < 200 && !existsSync(join(out, 'release')); i++) await delay(50);
+  if (!existsSync(join(out, 'release'))) throw Error('Fixture was never released');
+  result();
+}
 if (spec.mode === 'orphan') {
   const ready = join(out, 'child-ready');
   const program = "require('node:fs').writeFileSync(process.argv[1],'ready');" + (spec.childLifetime ? 'setTimeout(()=>{},' + spec.childLifetime + ')' : "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)");
@@ -149,7 +154,7 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
   try {
     await c.request('initialize', { protocolVersion: '2024-11-05' }).promise;
     const listed = await c.request('tools/list', {}).promise;
-    assert.deepEqual(listed.result.tools.map(tool => tool.name), ['delegate_run', 'delegate_wait', 'delegate_abort']);
+    assert.deepEqual(listed.result.tools.map(tool => tool.name), ['delegate_run', 'delegate_wait', 'delegate_abort', 'delegate_submit', 'delegate_result']);
     const started = Date.now();
     const native = ['--session', 'Opaque:Resume/ID', '--effort', 'high', '--fixture-values', '', 'space value', 'quote"value', 'trailing\\', 'slash\\"quote'];
     const call = c.run('long', { delayMs: 65000 }, { relayArgs: native });
@@ -167,6 +172,29 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
     t.diagnostic(JSON.stringify({ elapsedMs, mcpToolInvocations: 1, intermediateMessages: 0, completionResponses: 1 }));
   } finally { await clean(s, c); }
 });
+test('OpenCode submission returns before relay closure and later returns the opaque result', { timeout: 15000 }, async () => {
+  const s = setup(), c = client(s);
+  try {
+    const args = c.args('submit', { gated: true, earlyResult: true }, { implementer: 'opencode', relayArgs: ['--model', 'fixture/example'] });
+    const ack = await c.tool('delegate_submit', args).promise;
+    assert.equal(ack.result.isError, false, JSON.stringify(ack));
+    assert.deepEqual(outcome(ack), { runId: 'submit', adapterStatus: 'submitted' });
+    assert.equal((await c.tool('delegate_submit', args).promise).result.isError, true);
+    await until(() => existsSync(join(args.outputDirectory, 'result.json')));
+    assert.deepEqual(outcome(await c.tool('delegate_result', { runId: 'submit' }).promise),
+      { runId: 'submit', adapterStatus: 'in_progress' });
+    assert.ok((await c.request('ping', {}).promise).result);
+    writeFileSync(join(args.outputDirectory, 'release'), '');
+    await until(() => existsSync(join(s.state, 'submit', 'outcome.json')));
+    const terminal = outcome(await c.tool('delegate_result', { runId: 'submit' }).promise);
+    assert.equal(terminal.adapterStatus, 'completed');
+    assert.equal(JSON.parse(terminal.resultText).threadId, 'Opaque:Thread/9');
+    assert.deepEqual(outcome(await c.tool('delegate_wait', { runId: 'submit' }).promise), terminal);
+    assert.deepEqual(JSON.parse(readFileSync(join(args.outputDirectory, 'received.json'))).slice(0, 2), args.relayArgs);
+    assert.equal((await c.tool('delegate_submit', c.args('other')).promise).result.isError, true);
+  } finally { await clean(s, c); }
+});
+
 test('opaque result bytes and nonzero relay failures are preserved', async () => {
   const s = setup(), c = client(s);
   try {

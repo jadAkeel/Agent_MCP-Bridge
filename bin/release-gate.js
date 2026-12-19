@@ -396,6 +396,7 @@ async function writeSourceFixture(root) {
     "docs/pi-worker.md": "# Fixture Pi guide\n",
     "docs/CROSS-PLATFORM.md": "# Fixture platform guide\n", "docs/PLATFORM-VERIFICATION.md": "# Fixture evidence\n",
     "LICENSE": "fixture license\n",
+    "README.md": "# Fixture Bridge\n",
     "docs/ONBOARDING.md": "fixture onboarding\n",
     "docs/DELEGATE-AUDIT.md": "fixture audit\n",
     "docs/SKILL-SCENARIOS.md": "fixture scenarios\n",

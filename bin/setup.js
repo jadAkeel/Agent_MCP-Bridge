@@ -12,20 +12,20 @@ import { isDeepStrictEqual } from "node:util";
 import { isMainModule, requireSelfTestRun, selfTestPassed } from "./main-module.js";
 import { recordCliFailure, redactCliText } from "./ops-log.js";
 import { renderSkills, hashContent, SKILL_PACKAGE_VERSION, selectStandaloneDelegates } from "./skill-package.js";
+import { OPENCODE_V2_PURE_VERSION, OPENCODE_V2_PLUGIN_VERSION, v2PureConfig } from "../lib/opencode-v2.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const USAGE = "node bin/setup.js [--yes] [--dry-run] [--client auto|codex|claude|both|cursor|<comma-separated clients>] [--skip-claude-code] [--profile pure|gemini] [--v2-plugin-package-root <absolute-npm-prefix>] [--opencode-data-home <dir>] [--opencode-state-home <dir>] [--opencode-executable <absolute-native-path>] [--runtime-dir <dir>] [--state-dir <dir>] [--codex-home <dir>] [--claude-config <file>] [--cursor-config <file>] [--cursor-home <dir>] [--provider-limit N] [--skills] [--workers opencode,codex,pi] [--pi-safety deny|unsandboxed-worktree] [--delegates opencode,codex,pi|none] [--standalone-delegates all|<keys>|none] [--self-test]";
+const USAGE = "node bin/setup.js [--yes] [--dry-run] [--client auto|codex|claude|both|cursor|antigravity|agy|all|<comma-separated clients>] [--skip-claude-code] [--profile pure|gemini] [--v2-plugin-package-root <absolute-npm-prefix>] [--opencode-data-home <dir>] [--opencode-state-home <dir>] [--opencode-executable <absolute-native-path>] [--runtime-dir <dir>] [--state-dir <dir>] [--codex-home <dir>] [--claude-config <file>] [--cursor-config <file>] [--cursor-home <dir>] [--antigravity-config <file>] [--antigravity-home <dir>] [--provider-limit N] [--skills] [--workers opencode,codex,pi] [--pi-safety deny|unsandboxed-worktree] [--delegates opencode,codex,pi|none] [--standalone-delegates all|<keys>|none] [--self-test]";
 requireSelfTestRun(import.meta.url);
 // The OpenCode version the managed profiles were reviewed and tested on (the Gemini
 // profile's plugin manifest pins exactly this one).
 const OPENCODE_PINNED_VERSION = "1.18.32";
-const OPENCODE_V2_PINNED_VERSION = "2.2.2";
 const OPENCODE_V2_PLUGIN = "@cortexkit/opencode-antigravity-auth@3.0.19";
 const OPENCODE_V2_GEMINI_MODEL = "google/antigravity-gemini-3.8-flash@high";
 
 function parseArguments(argv, env = process.env) {
   const options = { yes: false, dryRun: false, skipClaudeCode: false, client: "auto", profile: "pure", providerLimit: 2, selfTest: false };
-  const valued = { "--client": "client", "--profile": "profile", "--runtime-dir": "runtimeDir", "--state-dir": "stateDir", "--codex-home": "codexHome", "--claude-config": "claudeConfigPath", "--cursor-config": "cursorConfigPath", "--cursor-home": "cursorHome", "--provider-limit": "providerLimit", "--host-home": "hostHome", "--claude-home": "claudeHome", "--delegates": "delegates", "--standalone-delegates": "standaloneDelegates", "--workers": "workers", "--pi-safety": "piSafety", "--v2-plugin-package-root": "v2PluginPackageRoot", "--opencode-data-home": "opencodeDataHome", "--opencode-state-home": "opencodeStateHome" };
+  const valued = { "--client": "client", "--profile": "profile", "--runtime-dir": "runtimeDir", "--state-dir": "stateDir", "--codex-home": "codexHome", "--claude-config": "claudeConfigPath", "--cursor-config": "cursorConfigPath", "--cursor-home": "cursorHome", "--antigravity-config": "antigravityConfigPath", "--antigravity-home": "antigravityHome", "--provider-limit": "providerLimit", "--host-home": "hostHome", "--claude-home": "claudeHome", "--delegates": "delegates", "--standalone-delegates": "standaloneDelegates", "--workers": "workers", "--pi-safety": "piSafety", "--v2-plugin-package-root": "v2PluginPackageRoot", "--opencode-data-home": "opencodeDataHome", "--opencode-state-home": "opencodeStateHome" };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--opencode-executable") {
@@ -35,6 +35,8 @@ function parseArguments(argv, env = process.env) {
       if (!argv[i + 1] || argv[i + 1].startsWith("--")) throw new Error(`${arg} requires a value.`);
       options[valued[arg]] = argv[++i];
       if (arg === "--provider-limit") options.providerLimitExplicit = true;
+      if (arg === "--antigravity-config") options.antigravityConfigExplicit = true;
+      if (arg === "--antigravity-home") options.antigravityHomeExplicit = true;
     } else if (arg === "--yes") options.yes = true;
     else if (arg === "--dry-run") options.dryRun = true;
     else if (arg === "--skip-claude-code") options.skipClaudeCode = true;
@@ -51,8 +53,15 @@ function parseArguments(argv, env = process.env) {
     if (options[name] && !path.isAbsolute(options[name])) throw new Error(`--${name === "opencodeDataHome" ? "opencode-data-home" : "opencode-state-home"} requires an absolute directory.`);
     if (options[name]) options[name] = path.resolve(options[name]);
   }
-  if (!["auto", "both", "all"].includes(options.client) && options.client.split(",").some(name => !["codex", "claude", "cursor"].includes(name))) throw new Error("--client supports auto, codex, claude, both, cursor, all or comma-separated client names.");
+  if (!["auto", "both", "all"].includes(options.client)) {
+    const normalizedClients = options.client.split(",").map(name => name === "agy" ? "antigravity" : name);
+    if (normalizedClients.some(name => !["codex", "claude", "cursor", "antigravity"].includes(name))) {
+      throw new Error("--client supports auto, codex, claude, both, cursor, all, antigravity (or agy), or comma-separated client names.");
+    }
+    options.client = [...new Set(normalizedClients)].join(",");
+  }
   if (options.cursorConfigPath && options.client !== "all" && !options.client.split(",").includes("cursor")) throw new Error("--cursor-config requires --client cursor (alone or in a client list).");
+  if ((options.antigravityConfigExplicit || options.antigravityHomeExplicit) && options.client !== "all" && !options.client.split(",").includes("antigravity")) throw new Error("--antigravity-config and --antigravity-home require --client antigravity (or agy, alone or in a client list).");
   if (options.skipClaudeCode) {
     if (!["auto", "codex"].includes(options.client)) throw new Error("--skip-claude-code means --client codex.");
     options.client = "codex";
@@ -69,6 +78,8 @@ function parseArguments(argv, env = process.env) {
   options.claudeHome = path.resolve(options.claudeHome || env.CLAUDE_CONFIG_DIR || path.join(options.hostHome, ".claude"));
   options.cursorHome = path.resolve(options.cursorHome || path.join(options.hostHome, ".cursor"));
   options.cursorConfigPath = path.resolve(options.cursorConfigPath || path.join(options.cursorHome, "mcp.json"));
+  options.antigravityHome = path.resolve(options.antigravityHome || path.join(options.hostHome, ".gemini", "config"));
+  options.antigravityConfigPath = path.resolve(options.antigravityConfigPath || path.join(options.antigravityHome, "mcp_config.json"));
   // OpenCode remains the required discovery/admission runtime even with another worker.
   options.workers = [...new Set(["opencode", ...String(options.workers || "opencode").split(",")])];
   if (options.workers.some(name => !["opencode", "codex", "pi"].includes(name))) throw new Error("--workers supports opencode,codex,pi only.");
@@ -137,9 +148,9 @@ function selectClients(choice, found) {
     if (codex || claude) return { codex, claude };
     return { codex: false, claude: false, error: "clients: missing; install Codex CLI (npm install -g @openai/codex) or Claude Code (https://code.claude.com/docs/en/setup): the bridge needs one MCP client, not both." };
   }
-  const names = choice === "both" ? ["codex", "claude"] : choice === "all" ? ["codex", "claude", "cursor"] : choice.split(",");
-  const wanted = Object.fromEntries(["codex", "claude", "cursor"].map(name => [name, names.includes(name)]));
-  const absent = Object.keys(wanted).filter((name) => wanted[name] && name !== "cursor" && !found[name]);
+  const names = choice === "both" ? ["codex", "claude"] : choice === "all" ? ["codex", "claude", "cursor", "antigravity"] : choice.split(",").map(name => name === "agy" ? "antigravity" : name);
+  const wanted = Object.fromEntries(["codex", "claude", "cursor", "antigravity"].map(name => [name, names.includes(name)]));
+  const absent = Object.keys(wanted).filter((name) => wanted[name] && !["cursor", "antigravity"].includes(name) && !found[name]);
   if (absent.length) return { codex: false, claude: false, error: `clients: missing; --client ${choice} needs ${absent.join(" and ")} on PATH.` };
   return wanted;
 }
@@ -149,14 +160,17 @@ function preflight(options, { env, log, commands = {}, run = runCommand, nodeVer
   log(`node: ${ok ? "ok" : "wrong version"} (${nodeVersion}); required >=22.13.0${ok ? "" : "; install: https://nodejs.org/"}`);
   const found = {};
   const exactOpenCode = options.profile === "gemini" || options.packageSkills;
+  const v2Version = options.profile === "gemini" ? OPENCODE_V2_PLUGIN_VERSION : OPENCODE_V2_PURE_VERSION;
   const openCodeHint = options.profile === "gemini"
-    ? `OpenCode ${OPENCODE_PINNED_VERSION} for V1 or exactly ${OPENCODE_V2_PINNED_VERSION} with ${OPENCODE_V2_PLUGIN} for V2: https://opencode.ai/docs/`
+    ? `OpenCode ${OPENCODE_PINNED_VERSION} for V1 or exactly ${v2Version} with ${OPENCODE_V2_PLUGIN} for V2: https://opencode.ai/docs/`
     : options.packageSkills
-      ? `exactly OpenCode ${OPENCODE_PINNED_VERSION} for V1 or exactly OpenCode ${OPENCODE_V2_PINNED_VERSION} for V2 (the packaged Skills are qualified on these versions): https://opencode.ai/docs/`
-      : `OpenCode ${OPENCODE_PINNED_VERSION} or newer for V1, or exactly OpenCode ${OPENCODE_V2_PINNED_VERSION} for V2: https://opencode.ai/docs/`;
+      ? `exactly OpenCode ${OPENCODE_PINNED_VERSION} for V1 or exactly OpenCode ${v2Version} for V2 (the packaged Skills target these versions): https://opencode.ai/docs/`
+      : `OpenCode ${OPENCODE_PINNED_VERSION} or newer for V1, or exactly OpenCode ${v2Version} for V2: https://opencode.ai/docs/`;
   const hints = { git: "https://git-scm.com/downloads", opencode: openCodeHint, codex: "npm install -g @openai/codex", claude: "https://code.claude.com/docs/en/setup" };
   // B-176: no Python: the TOML entry is read in-process (bin/fresh-healthcheck.js).
-  for (const name of ["git", "opencode", ...(options.client !== "cursor" || options.workers?.includes("codex") || options.delegates?.includes("codex") ? ["codex", "claude"] : [])]) {
+  const desktopOnly = !["auto", "both", "all"].includes(options.client)
+    && options.client.split(",").every(name => ["cursor", "antigravity", "agy"].includes(name));
+  for (const name of ["git", "opencode", ...(!desktopOnly || options.workers?.includes("codex") || options.delegates?.includes("codex") ? ["codex", "claude"] : [])]) {
     found[name] = Object.hasOwn(commands, name) ? commands[name] : findCommand(name === "opencode"
       ? options.opencodeExecutable || env.CODEX_OPENCODE_EXECUTABLE || name : name, env);
     // OpenCode eagerly mkdirs <XDG_CONFIG_HOME>/opencode even for --version.
@@ -185,7 +199,7 @@ function preflight(options, { env, log, commands = {}, run = runCommand, nodeVer
       } catch { return false; }
     })());
     const wrong = !missing && name === "opencode" && (v2
-      ? version !== OPENCODE_V2_PINNED_VERSION || (options.profile === "gemini" && !pluginRootValid)
+      ? version !== v2Version || (options.profile === "gemini" && !pluginRootValid)
       : exactOpenCode ? openCodeNotPinned : openCodeTooOld);
     log(`${name}: ${missing ? "missing" : wrong ? "wrong version" : "ok"}${version ? ` (${version})` : ""}${missing || wrong ? `; install: ${hints[name]}` : ""}`);
     if (missing) found[name] = null;
@@ -211,10 +225,10 @@ function preflight(options, { env, log, commands = {}, run = runCommand, nodeVer
     log(clients.error);
     ok = false;
   } else {
-    log(`clients: ${[clients.codex && "codex", clients.claude && "claude", clients.cursor && "cursor (configuration only; desktop connection not checked)"].filter(Boolean).join(" + ")}${options.client === "auto" ? " (detected)" : ""}`);
+    log(`clients: ${[clients.codex && "codex", clients.claude && "claude", clients.cursor && "cursor (configuration only; desktop connection not checked)", clients.antigravity && "antigravity (configuration only; desktop connection not checked)"].filter(Boolean).join(" + ")}${options.client === "auto" ? " (detected)" : ""}`);
   }
   // Auth commands may refresh local credentials. A dry run never runs them.
-  let needsAuth = false;
+  let needsAuth = Boolean(options.dryRun);
   if (ok) for (const [name, args] of [["codex", ["login", "status"]], ["opencode", ["auth", "list"]], ["claude", ["auth", "status"]]]) {
     if (!found[name] || (name !== "opencode" && !clients[name])) continue;
     if (name === "opencode" && options.profile === "gemini" && found.openCodeMajor === "2") {
@@ -229,7 +243,7 @@ function preflight(options, { env, log, commands = {}, run = runCommand, nodeVer
     needsAuth ||= Boolean(authMissing);
     log(`${name} sign-in: ${authMissing ? "Warning: sign in before a live model smoke" : "check ok (provider readiness still needs smoke:live)"}`);
   }
-  return { ok, needsAuth, commands: found, clients: { codex: Boolean(clients.codex), claude: Boolean(clients.claude), cursor: Boolean(clients.cursor) } };
+  return { ok, needsAuth, commands: found, clients: { codex: Boolean(clients.codex), claude: Boolean(clients.claude), cursor: Boolean(clients.cursor), antigravity: Boolean(clients.antigravity) } };
 }
 
 // Cursor uses the same stdio entry as Claude, but rejects malformed containers
@@ -247,6 +261,45 @@ function rewriteCursorConfig(text, entry) {
   for (const key of ["url", "headers", "auth"]) delete desired[key];
   if (isDeepStrictEqual(current, desired)) return text;
   document.mcpServers = { ...document.mcpServers, opencode: desired };
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
+
+// Antigravity Desktop stores global stdio MCP entries in ~/.gemini/config/mcp_config.json
+// without a required transport type field. Preserve unrelated servers and settings.
+function rewriteAntigravityConfig(text, entry) {
+  const document = text === null ? {} : JSON.parse(text);
+  const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!object(document) || (Object.hasOwn(document, "mcpServers") && !object(document.mcpServers))) {
+    throw new Error("Antigravity config must be a JSON object with an object mcpServers.");
+  }
+  const current = document.mcpServers?.opencode;
+  if (current !== undefined && !object(current)) throw new Error("Antigravity mcpServers.opencode must be a JSON object.");
+  const desired = { ...current, command: entry.command, args: entry.args, env: entry.env };
+  for (const key of ["type", "url", "serverUrl", "headers", "auth"]) delete desired[key];
+  if (isDeepStrictEqual(current, desired)) return text;
+  document.mcpServers = { ...document.mcpServers, opencode: desired };
+  return `${JSON.stringify(document, null, 2)}\n`;
+}
+
+function rewriteAntigravitySkillsConfig(text, sharedSkillsRoot, hostHome) {
+  const document = text === null ? {} : JSON.parse(text);
+  const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  if (!object(document) || (Object.hasOwn(document, "entries") && !Array.isArray(document.entries))) {
+    throw new Error("Antigravity skills.json must be a JSON object with an array entries.");
+  }
+  const entries = Array.isArray(document.entries) ? document.entries : [];
+  if (entries.some((item) => !object(item) || typeof item.path !== "string" || !item.path.trim())) {
+    throw new Error("Antigravity skills.json entries must be objects with a non-empty string path.");
+  }
+  const normalize = (candidate) => {
+    const expanded = candidate === "~" ? hostHome : candidate.startsWith("~/") || candidate.startsWith("~\\")
+      ? path.join(hostHome, candidate.slice(2)) : candidate;
+    const resolved = path.resolve(expanded);
+    return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+  };
+  const targetNorm = normalize(sharedSkillsRoot);
+  if (entries.some((item) => normalize(item.path) === targetNorm)) return text;
+  document.entries = [...entries, { path: sharedSkillsRoot.split(path.sep).join("/") }];
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
@@ -348,7 +401,7 @@ async function runSetup(options, dependencies = {}) {
     planned.set(key, { file, content, kind });
     await assertNoLinkedComponents(file);
     const before = await optionalText(file);
-    if (options.packageSkills && !["codex", "claude", "cursor", "manifest"].includes(kind) && before !== null && before !== content) {
+    if (options.packageSkills && !["codex", "claude", "cursor", "antigravity", "manifest"].includes(kind) && before !== null && before !== content) {
       const owned = previousManifest?.files.find(entry => entry.file === file);
       if (!owned || owned.sha256 !== hashContent(before)) throw new Error(`User-modified or unowned installation conflict: ${file}; preserve it and choose a separate destination or review it manually.`);
     }
@@ -358,9 +411,7 @@ async function runSetup(options, dependencies = {}) {
   let v2Plugin = null;
   let v2SettingsContent = "";
   if (checked.commands?.openCodeMajor === "2") {
-    const parsed = JSON.parse(managedConfig);
-    delete parsed.plugin;
-    parsed.plugins = [];
+    const parsed = v2PureConfig(managedConfig);
     if (options.profile === "gemini") {
       const { inspectV2PluginPackageRoot } = await import("../lib/v2-plugin-package.js");
       v2Plugin = await inspectV2PluginPackageRoot(options.v2PluginPackageRoot, OPENCODE_V2_PLUGIN);
@@ -371,8 +422,6 @@ async function runSetup(options, dependencies = {}) {
       }
       parsed.plugins = [v2Plugin.packageRoot];
     }
-    // V2 has more built-in tools; deny unknown actions unless the managed role grants them.
-    parsed.permission = { "*": "deny", read: "allow", glob: "allow", grep: "allow", skill: "allow" };
     managedConfig = JSON.stringify(parsed, null, 2) + "\n";
   }
   await addFile(path.join(runtime, "opencode.jsonc"), managedConfig);
@@ -428,7 +477,7 @@ async function runSetup(options, dependencies = {}) {
     const settingsPath = path.join(runtime, "antigravity.json");
     const v2Manifest = {
       version: 2,
-      openCodeVersion: OPENCODE_V2_PINNED_VERSION,
+      openCodeVersion: OPENCODE_V2_PLUGIN_VERSION,
       plugins: [v2Plugin],
       configs: [{ path: configPath, sha256: hash(managedConfig), scope: "global", plugins: [v2Plugin.packageRoot] }],
       settings: [{ path: settingsPath, sha256: hash(v2SettingsContent), requiredValues: {
@@ -479,7 +528,9 @@ async function runSetup(options, dependencies = {}) {
     "[mcp_servers.opencode.env]", ...Object.entries(bridgeEnv).map(([key, value]) => `${key} = ${JSON.stringify(value)}`), ""].join("\n");
   const rewritten = rewriteCodexConfig(original || "", entryText);
   await addFile(options.configPath, rewritten.text, "codex");
-  const { codex: useCodex, claude: useClaude, cursor: useCursor } = checked.clients;
+  const { codex: useCodex, claude: useClaude, cursor: useCursor, antigravity: useAntigravity } = checked.clients;
+  const antigravityHome = options.antigravityHomeExplicit ? options.antigravityHome : path.join(options.hostHome, ".gemini", "config");
+  const antigravityConfigPath = options.antigravityConfigExplicit ? options.antigravityConfigPath : path.join(antigravityHome, "mcp_config.json");
   // The TOML entry is the bridge's canonical MCP entry: the doctor, the health smoke and
   // `release:activate --sync-clients` read it and rebuild the Claude Code entry from it. It is
   // written even when Codex is not installed; Codex uses it as soon as it is.
@@ -491,12 +542,22 @@ async function runSetup(options, dependencies = {}) {
     await assertNoLinkedComponents(options.cursorConfigPath);
     await addFile(options.cursorConfigPath, rewriteCursorConfig(await optionalText(options.cursorConfigPath), rewritten.entry), "cursor");
   }
-  const restartSteps = [...[useCodex && "Restart Codex.", useClaude && "Restart Claude Code.", useCursor && "Restart Cursor, enable opencode in MCP settings and check get_opencode_bridge_status."].filter(Boolean), "Run npm run smoke:live once."].map((step, index) => `${index + 1}. ${step}`).join("\n");
+  if (useAntigravity) {
+    await assertNoLinkedComponents(antigravityConfigPath);
+    await addFile(antigravityConfigPath, rewriteAntigravityConfig(await optionalText(antigravityConfigPath), rewritten.entry), "antigravity");
+  }
+  const restartSteps = [...[useCodex && "Restart Codex.", useClaude && "Restart Claude Code.", useCursor && "Restart Cursor, enable opencode in MCP settings and check get_opencode_bridge_status.", useAntigravity && "Restart Antigravity (or reload MCP servers in Additional Options > MCP Servers) and check get_opencode_bridge_status."].filter(Boolean), "Run npm run smoke:live:health (no model request).", "After selecting and authorizing a provider/model, run the first read-only Bridge Direct task; health alone does not prove provider readiness."].map((step, index) => `${index + 1}. ${step}`).join("\n");
   if (options.packageSkills) {
     const skills = await renderSkills({ delegates: options.delegates, standaloneDelegates: options.standaloneDelegates });
-    // Cursor also discovers ~/.agents/skills: use one common root when both clients are selected.
-    const roots = [...(useCodex ? [path.join(options.hostHome, ".agents", "skills")] : useCursor ? [path.join(options.cursorHome, "skills")] : []), ...(useClaude ? [path.join(options.claudeHome, "skills")] : [])];
+    const sharedAgentsSkillsRoot = path.join(options.hostHome, ".agents", "skills");
+    // Codex, Cursor and Antigravity can all share ~/.agents/skills without duplicating files.
+    const roots = [...((useCodex || useAntigravity) ? [sharedAgentsSkillsRoot] : useCursor ? [path.join(options.cursorHome, "skills")] : []), ...(useClaude ? [path.join(options.claudeHome, "skills")] : [])];
     for (const root of roots) for (const [relative, content] of skills) await addFile(path.join(root, relative), content, "skill");
+    if (useAntigravity) {
+      const skillsConfigPath = path.join(antigravityHome, "skills.json");
+      await assertNoLinkedComponents(skillsConfigPath);
+      await addFile(skillsConfigPath, rewriteAntigravitySkillsConfig(await optionalText(skillsConfigPath), sharedAgentsSkillsRoot, options.hostHome), "antigravity");
+    }
     const inventory = new Map((previousManifest?.files || []).map(item => [item.file, item]));
     for (const item of planned.values()) inventory.set(item.file, { file: item.file, sha256: hashContent(item.content), component: item.kind });
     await addFile(manifestPath, JSON.stringify({ version: 1, packageVersion: SKILL_PACKAGE_VERSION, delegates: options.delegates,
@@ -508,7 +569,7 @@ async function runSetup(options, dependencies = {}) {
   }
   if (files.length) for (const file of files) {
     log(redactCliText(preview(file.file, file.before, file.content)));
-    if (["codex", "claude", "cursor"].includes(file.kind) && file.before !== null) log(`Backup: ${file.file}.setup-backup-<time> (original bytes)`);
+    if (["codex", "claude", "cursor", "antigravity"].includes(file.kind) && file.before !== null) log(`Backup: ${file.file}.setup-backup-<time> (original bytes)`);
   }
   else log("Setup already complete; nothing to change.");
   if (options.dryRun) { log(`Dry-run: ${files.length} file(s) would be written. No files written; doctor and health smoke run only after apply.`); return 0; }
@@ -551,7 +612,7 @@ async function runSetup(options, dependencies = {}) {
     await mkdir(path.dirname(file.file), { recursive: true });
     if (file.before === null) await writeFile(file.file, file.content, { flag: "wx", mode: 0o600 });
     else {
-      if (["codex", "cursor"].includes(file.kind)) {
+      if (["codex", "cursor", "antigravity"].includes(file.kind)) {
         const backup = `${file.file}.setup-backup-${stamp}`;
         await writeFile(backup, file.before, { flag: "wx", mode: 0o600 });
         log(`Backup written: ${backup}`);

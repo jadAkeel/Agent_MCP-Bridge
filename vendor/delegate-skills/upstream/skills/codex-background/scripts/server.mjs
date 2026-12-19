@@ -75,6 +75,9 @@ function opaqueResult(path) {
 function toolResult(outcome) {
   return { content: [{ type: 'text', text: JSON.stringify(outcome) }], isError: outcome.adapterStatus !== 'completed' };
 }
+function receipt(runId, adapterStatus) {
+  return { content: [{ type: 'text', text: JSON.stringify({ runId, adapterStatus }) }], isError: false };
+}
 
 export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, input = process.stdin, output = process.stdout } = {}) {
   const registry = readRegistry(registryFile);
@@ -100,6 +103,11 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     { name: 'delegate_wait', description: 'Reattach after an interrupted wait; never redispatch. Wait for a live owned job, recover a persisted terminal outcome, or report recovery_required for unresolved state.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
     { name: 'delegate_abort', description: 'Explicitly terminate only a live job owned by this server. Cancelling a wait alone does not abort delegation. Never kill an old PID after restart.', inputSchema: idSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
   ];
+  const canSubmitOpenCode = registry.relays.has('opencode');
+  if (canSubmitOpenCode) tools.push(
+    { name: 'delegate_submit', description: 'Start the registered OpenCode relay and return its runId immediately. End the turn or do independent work. Do not wrap delegate_run or poll the relay.', inputSchema: { ...runSchema, properties: { ...runSchema.properties, implementer: { type: 'string', enum: ['opencode'] } } }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } },
+    { name: 'delegate_result', description: 'Check a submitted run once on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Do not redispatch or poll.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
+  );
   let transportOpen = true;
   const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
 
@@ -227,6 +235,7 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
       } catch { if (!job.stopReason) job.errors.push('Ownership supervisor exited without a terminal outcome'); }
       const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors };
       try { persist(join(spec.runDirectory, 'outcome.json'), outcome); } catch (error) { outcome.adapterStatus = 'failed'; outcome.errors.push(error.message); }
+      job.outcome = outcome;
       resolveDone(outcome);
     }));
     return job.done;
@@ -234,10 +243,18 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
 
   async function callTool(name, args) {
     if (name === 'delegate_run') return toolResult(await launch(args));
+    if (name === 'delegate_submit' && canSubmitOpenCode) {
+      if (args?.implementer !== 'opencode') throw Error('Only the registered OpenCode relay supports submission');
+      launch(args);
+      return receipt(args.runId, 'submitted');
+    }
     onlyKeys(args, ['runId']); validId(args.runId);
     const job = jobs.get(args.runId);
-    if (name === 'delegate_wait') {
-      if (job) return toolResult(await job.done);
+    if (name === 'delegate_wait' || (name === 'delegate_result' && canSubmitOpenCode)) {
+      if (job) {
+        if (name === 'delegate_wait') return toolResult(await job.done);
+        return job.outcome ? toolResult(job.outcome) : receipt(args.runId, 'in_progress');
+      }
       const runDirectory = join(registry.stateDirectory, args.runId);
       if (existsSync(join(runDirectory, 'outcome.json'))) return toolResult(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
       if (!existsSync(runDirectory)) throw Error('Unknown runId');
@@ -261,7 +278,7 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
     active.add(request.id);
     (async () => {
-      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. Delegate through a registered relay with one pending delegate_run call. No sleep/status/log polling or intermediate progress. An interrupted wait can reattach by runId; only delegate_abort stops a job. Keep the outer host call pending, review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
+      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId and check delegate_result once on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
       if (request.method === 'ping') return {};
       if (request.method === 'tools/list') return { tools };
       if (request.method === 'tools/call') {

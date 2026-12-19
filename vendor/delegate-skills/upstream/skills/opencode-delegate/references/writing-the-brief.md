@@ -56,7 +56,9 @@ work uncommitted in the working tree.
 End with a report in this exact shape:
   1. What changed and why
   2. Files touched
-  3. Gate outcomes (paste the test/lint counts)
+  3. Check receipts: run time, exact commands, checked revision/file state, relevant dependency/config/
+     generated-input/fixture/environment identity, exit status, observed results (including failures/
+     skips), and actual output paths
   4. Anything you deviated on, left open, or want a decision on
 </structured_output_contract>
 ```
@@ -78,6 +80,11 @@ The relay assembles OpenCode's final message from the text it emits when it stop
 a task purely through tool calls and stops without a closing summary, `finalMessage` comes back empty —
 not a relay defect, just nothing said. The `<structured_output_contract>` block is what guarantees a
 report you can read: it tells OpenCode to end with a written summary, so the result file carries one.
+
+Keep receipts concise and reference retained output instead of copying whole logs. Redact secrets;
+identify relevant inputs without dumping credentials or configuration contents. A count or "passed"
+claim without verifiable output is not a reusable receipt. Worker checks do not waive an explicitly
+required independent coordinator run.
 
 ## Discover the real gates — don't hardcode
 
@@ -133,7 +140,8 @@ changes in the working tree for review.
 </action_safety>
 
 <structured_output_contract>
-Report: (1) the root cause and your fix, (2) files touched, (3) pytest + ruff outcomes with counts,
+Report: (1) the root cause and your fix, (2) files touched, (3) pytest + ruff receipts with exact commands,
+run time, checked file state and relevant input identity, exit status, results/counts and output paths,
 (4) anything you left open or want decided.
 </structured_output_contract>
 ```

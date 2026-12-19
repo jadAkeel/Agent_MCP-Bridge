@@ -9,8 +9,8 @@ Independent delegates also need their own local CLI/script installation.
 Prerequisites for the current Bridge public Skill installer:
 
 - Windows 11, Linux or macOS as installer targets; see the evidence limits below.
-- Node.js >=22.13.0 with npm, Git, and exactly OpenCode 1.18.32.
-- A selected MCP client. The installer has Claude Code, Codex and Cursor selections.
+- Node.js >=22.13.0 with npm, Git, and exactly OpenCode 2.4.2 for the primary Windows + Codex pure path. Use an explicit native executable and check its `--version`. V1 1.18.32 and V2 Gemini 2.2.2 remain separate compatibility paths.
+- A selected MCP client. The installer has Claude Code, Codex, Cursor and Antigravity (`antigravity` / `agy`) selections.
 - A user-selected, available provider/model and normal CLI/provider authentication.
 - Any additional CLI required by the chosen delegate. Installing a Skill does not install
   a provider subscription, third-party CLI binary or authenticated account.
@@ -27,12 +27,10 @@ not automatically the same candidate as this Skill package. If a matching runtim
 artifact or download location has not been supplied, request it before installation.
 There is no published npm installation command claimed by this submission candidate.
 
-The RC.2 review package pairs this Skill with runtime candidate **1.0.0-beta.1**.
-Use the companion `ARTIFACTS.json` and `SHA256SUMS` supplied with that candidate for
-its source commit, runtime ZIP SHA-256 and release-manifest SHA-256. The application
-package.json remains 1.0.0; the candidate identifier distinguishes the tested bytes.
-Public download publication is owner-controlled and remains pending until explicitly
-approved. A proposed release URL is not proof that a download exists.
+Match the runtime and Skill sources using that candidate's release manifest and
+verification receipt. Package and Skill version numbers alone do not identify changed
+bytes. Historical RC.2 artifacts do not qualify a new candidate. Publication remains
+owner-controlled; a proposed download URL is not proof that an artifact exists.
 
 ## Preview and install
 
@@ -49,11 +47,12 @@ After the user reviews the planned installation, the same selection can be appli
 node bin/install.js --yes --client claude --workers opencode --delegates opencode --standalone-delegates claude,cursor,kimi
 ```
 
-These are example selections, not required defaults. `--client codex` and
-`--client cursor` choose other supported installer targets. Use
-`node bin/install.js --interactive` for guided choices. Select `--standalone-delegates
-all` to install all 18 original delegates and both helpers; `none` selects no independent
-Skills. List the available selections with `node bin/skill-package.js --list`.
+These are example selections, not required defaults. `--client codex`,
+`--client cursor` and `--client antigravity` (or `agy`) choose other supported installer targets. Use
+`node bin/install.js --interactive` for guided choices. By default, `install.js` selects
+`--standalone-delegates all` to install all 18 standalone delegates and both helpers
+(including `delegate_submit` support in `codex-background`); pass `none` or a subset to
+override. List the available selections with `node bin/skill-package.js --list`.
 
 The installer verifies the Skill manifest and uses lockfile dependencies. It prepares
 the selected client registration, host Skills and managed runtime/state, preserving
@@ -70,7 +69,7 @@ same client: one supplies instructions; the other performs local managed executi
 OpenCode is the required admission/runtime prerequisite. A managed Codex worker requires
 explicit external-runner configuration and an exact authorized model allowlist. The
 optional Pi worker needs explicit `unsandboxed-worktree` acceptance and supports trusted
-file-editing builder/debugger tasks through normal Bridge jobs, not Light mode.
+file-editing builder/debugger tasks through normal Direct/Queue jobs; the legacy Light option does not support Pi.
 Use the [catalog](catalog.md) for the selected guide and its exact requirements.
 
 For independent delegates, the installer copies the original scripts and references into

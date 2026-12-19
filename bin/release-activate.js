@@ -1636,6 +1636,7 @@ async function selfTestCheckedBuild(fixture) {
     return file;
   };
   await write("server.js", "committed\n");
+  await write("README.md", "# Fixture Bridge\n");
   await write("package.json", "{}\n");
   await write("package-lock.json", "{}\n");
   await write("skills/bridge-plan/SKILL.md", "fixture public skill\n");
@@ -2019,7 +2020,9 @@ async function main() {
 
   const destination = await nextReleaseDirectory(releasesRoot);
   step(`Building release ${destination}`);
-  const built = await buildCheckedRelease({ destination, allowDirty: options.allowDirty || options.checkOnly });
+  const profile = activeEntry.env.CODEX_OPENCODE_CLI_MAJOR === "2"
+    && activeEntry.env.CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS === "false" ? "pure-v2" : "legacy";
+  const built = await buildCheckedRelease({ destination, profile, allowDirty: options.allowDirty || options.checkOnly });
   const serverPath = path.join(destination, "server.js");
   const serverSha256 = await sha256File(serverPath);
   process.stdout.write(`Files: ${built.fileCount}\nserver.js SHA-256: ${serverSha256}\n`);

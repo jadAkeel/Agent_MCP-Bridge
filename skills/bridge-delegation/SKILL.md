@@ -1,8 +1,8 @@
 ---
 name: agent-mcp-bridge
-description: "Choose and coordinate flexible coding delegation with Agent MCP Bridge: sequential Light tasks, protected parallel work, durable queues/pipelines, or explicitly selected independent CLI delegates. Use when a user wants to delegate development and review the result before integration."
+description: "Choose and coordinate coding delegation: simple standalone *-delegate CLI skills by default, or explicitly requested Agent MCP Bridge (Bridge Direct or SQLite Bridge Queue) with isolated worktrees and reviewed integration."
 license: ISC AND MIT
-compatibility: Requires a local Agent MCP Bridge installation for managed execution, Node.js >=22.13.0, Git, OpenCode 1.18.32, an MCP-capable client, and authorized provider access. Independent delegates require their own installed CLIs and prerequisites.
+compatibility: Managed execution targets Windows + Codex + OpenCode 2.4.2 pure, Node.js >=22.13.0 and Git. V1 1.18.32 and V2 Gemini 2.2.2 are separate compatibility paths. Provider access requires explicit authorization. Independent delegates require their own CLIs and prerequisites.
 metadata:
   version: "0.1.0-rc.2"
 ---
@@ -63,17 +63,16 @@ Read the [mode guide](references/modes.md), then use
 | Task shape | Route |
 | --- | --- |
 | Small/simple task with costly handoff, coupled/full-context work, or sensitive/critical/high-impact implementation | Orchestrator executes directly |
-| One eligible bounded task, medium or difficult, selected for managed execution | Sequential managed Light execution |
-| Independent eligible tasks with disjoint resources | Validated managed parallel execution |
-| Eligible jobs requiring durable scheduling | Bridge queue/pipeline tools |
-| An eligible task with a user-selected independent CLI workflow | The corresponding original delegate |
+| Eligible delegation request that does NOT explicitly name Bridge (or names `*-delegate`) | The corresponding simple standalone `*-delegate` workflow (outside Bridge) |
+| Explicit Bridge request where you wait for completion now (single or disjoint parallel tasks) | **Bridge Direct** (`run_opencode_agent` or `validate_delegation_plan` + `run_opencode_parallel`) |
+| Explicit Bridge request needing background execution, durable SQLite state, or model retries | **Bridge Queue** (`enqueue_opencode_job` + `list_opencode_jobs` / `get_opencode_job`) |
 
 Use the [delegate catalog](references/catalog.md) to load only the selected guide.
-Independent delegates use their own relays and permissions. Managed Bridge routes use
-Bridge MCP tools. Keep their workspaces and resource ownership distinct.
-When an original delegate skill is selected, follow its upstream workflow unchanged,
-including its own support utilities. Do not translate it into managed Light or inject
-Bridge prerequisites. The managed mode table applies when a Bridge route is selected.
+Ordinary delegation without naming Bridge defaults to the simple standalone `*-delegate`
+skills (`opencode-delegate`, `codex-delegate`, `claude-delegate`, `agy-delegate`, etc.),
+which run their own relays or `delegate_submit` directly without Bridge tools, locks,
+worktrees or receipts. Managed Bridge routes run ONLY when the user explicitly names
+Bridge. Keep their workspaces and resource ownership distinct.
 
 ## 3. Execute the agreed work
 

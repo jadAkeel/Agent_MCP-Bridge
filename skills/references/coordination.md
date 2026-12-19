@@ -7,22 +7,26 @@ policy, not another coordinator or task ledger.
 
 | Entry | Owns | Handoff |
 | --- | --- | --- |
+| `*-delegate` (default delegation) | Simple standalone CLI brief, relay/`delegate_submit`, and diff review when Bridge is not explicitly named | Stay outside Bridge skills and Bridge MCP tools |
 | `agent-mcp-bridge` | Public product/route guide | Open only the relevant library skill |
-| `bridge-orchestrator` | Coordination, worker identities and user status | Planning or execution as needed; direct lookup for status |
-| `bridge-plan` | Assignment DAG, route, ownership and acceptance | Accepted assignments to execution |
-| `bridge-execute` | Ready-task dispatch, recovery, review and integration | Accepted combined results; incidents only when warranted |
+| `bridge-orchestrator` | Managed Bridge coordination, worker identities and user status (explicit Bridge requests only) | Bridge planning or execution as needed; direct lookup for status |
+| `bridge-plan` | Managed Bridge assignment DAG, mode, ownership and acceptance | Accepted Bridge assignments to execution |
+| `bridge-execute` | Managed Bridge task dispatch, recovery, review and receipt integration | Accepted combined results; incidents only when warranted |
 | `bridge-learn` | Bridge incident evidence and proposed corrections | One reviewed learning record |
 
-Optional personal `multi-agent-balanced` owns general delegation policy when enabled;
-Bridge skills apply that policy to Bridge tools. Resolve ownership once and reuse the
-same approved plan, assignments and evidence. Do not create two planners or repeat
-reviews merely because both sets are installed. Without personal skills, these packaged
-rules remain usable. Follow user/project instructions and the active engineering workflow;
-never activate a disabled framework or require Superpowers, EGM or personal skill files.
+Optional personal `multi-agent-balanced` supplies general delegation policy; it does
+not replace these Bridge skills or own a second Bridge assignment plan. `bridge-plan`
+alone owns managed Bridge assignments; `bridge-execute` owns their execution and acceptance.
+Reuse accepted route decisions, the same project plan/task ledger and existing evidence.
+Load personal policy only for an unresolved general decision, not again at each Bridge
+stage. Without personal skills, these packaged rules remain usable. Follow user/project
+instructions; never activate a disabled framework (such as Superpowers or EGM) or require
+personal skill files.
 
-Original `*-delegate` skills own independent CLI launch and relay mechanics only when
-that route is selected; managed `bridge-delegate-*` guides describe Bridge workers.
-Do not select an external route or enable a helper merely because a guide exists.
+Any delegation request that does not explicitly name Bridge defaults to the simple
+standalone `*-delegate` workflow (`opencode-delegate`, `codex-delegate`, `agy-delegate`,
+etc.) and never enters `bridge-orchestrator`, `bridge-plan`, or `bridge-execute`. Managed
+`bridge-delegate-*` guides describe Bridge workers only when Bridge is explicitly requested.
 `delegation-retrospective`, when active, owns general incident analysis; `bridge-learn`
 supplies Bridge diagnostics to that same investigation.
 

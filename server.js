@@ -529,16 +529,14 @@ let queueCancellationTestHook = null;
 // B-177: the delegation workflow, sent in the MCP handshake so any client (Codex or Claude Code)
 // knows it without a hand-copied CLAUDE.md or Codex agent profile. Generic: no model names.
 const BRIDGE_MCP_INSTRUCTIONS = [
-  "This server hands bounded tasks to OpenCode agents. You stay the planner, reviewer and the only integrator.",
-  "- Choose ownership before mode: execute small/simple work yourself when handoff costs more. Retain work needing the full project context or tightly coupled decisions, and sensitive/critical/high-impact implementation. Medium tasks and independent difficult tasks can qualify when bounded, non-critical and verifiable without redoing the work, with benefit exceeding briefing, synchronization, integration and review costs. Difficulty alone neither requires nor forbids delegation. If you cannot brief or verify a task without redoing it, keep it direct or refine its scope. Honor explicit task-specific user exceptions and required independent review.",
-  "- For an eligible delegated review, exploration or plan: one read-only agent (reviewer, explore, planner, architect, tester) via run_opencode_agent with write:false, lockMode:\"off\", scopeContract {mode:\"read\", read:[...]}.",
-  "- For an eligible bounded fix: a builder or debugger via run_opencode_agent with write:true, lockedPaths, allowedEdits, validationCommand \"git diff --check\" and a write scopeContract (read, write, allowedEdits, forbidden). Writers run in their own git worktree with no installed dependencies.",
-  "- You implement and review the shared foundation before branching. Own DAG stage transitions: review and combine predecessor outputs, resolve merge/interface conflicts and verify the combined candidate before releasing dependent work. Individual job success alone is insufficient. Keep workers on bounded eligible tasks; do not invent unsupported dependsOn fields.",
-  // Q-018: keep sequential work in its retained source until the chain is ready to integrate.
-  "Related or sequential steps continue the previous job's worktree with `continueWorktree` and integrate once at the end; `run_opencode_parallel` only for independent, non-overlapping scopes.",
-  "- Independent scopes: validate_delegation_plan, then run_opencode_parallel (scopes must not overlap); long or many jobs: enqueue_opencode_job and poll list_opencode_jobs / get_opencode_job. Package manifests, lockfiles, schemas, migrations and shared config are serial.",
-  "- Integrate: read the report and diff, preview with integrate_opencode_worktree dryRun:true, show the patch, then apply with the same arguments plus reviewed:true and the exact previewReceipt. Run the project's real checks afterwards. Never report success from an agent's own claim.",
-  "- Locks are managed by the bridge: do not call acquire_agent_lock / release_agent_lock. Something stuck: get_opencode_bridge_status, then diagnose_opencode_bridge. A refusal names its errorType and the next step.",
+  "This server hands bounded tasks to managed OpenCode agents ONLY when the user explicitly requests Bridge (e.g., naming Bridge, bridge-plan, or a Bridge tool). You stay the planner, reviewer and the only integrator.",
+  "- Simple delegation stays outside Bridge: when the user asks to delegate without naming Bridge (or names an installed *-delegate skill such as opencode-delegate, codex-delegate or agy-delegate), run that simple standalone *-delegate workflow directly without calling Bridge tools, locks, worktrees or integration receipts.",
+  "- Choose ownership before mode: execute small/simple work yourself when handoff costs more. Retain work needing the full project context or tightly coupled decisions, and sensitive/critical/high-impact implementation. Medium tasks and independent difficult tasks can qualify when bounded, non-critical and verifiable without redoing the work, with benefit exceeding briefing, synchronization, integration and review costs.",
+  "- Bridge has only TWO execution modes — Direct (wait now) and Queue (background SQLite):",
+  "  1) Bridge Direct: one task via run_opencode_agent (read-only with write:false, lockMode:\"off\", scopeContract {mode:\"read\", read:[...]}; writer builder/debugger with write:true, lockedPaths, allowedEdits, validationCommand \"git diff --check\" and write scopeContract in an isolated git worktree), OR independent non-overlapping tasks via validate_delegation_plan then run_opencode_parallel. Sequential related writer steps reuse `continueWorktree` and integrate once.",
+  "  2) Bridge Queue: long, background, or retryable jobs via enqueue_opencode_job, tracked with list_opencode_jobs / get_opencode_job / cancel_opencode_job.",
+  "- You implement and review the shared foundation before branching, and own DAG joins: review and combine predecessor outputs and verify the combined candidate before releasing dependent work. Package manifests, lockfiles, schemas, migrations and shared config are serial.",
+  "- Integrate: read the report and diff, preview with integrate_opencode_worktree dryRun:true, show the patch, then apply with the same arguments plus reviewed:true and the exact previewReceipt. Run the project's real checks afterwards. Never report success from an agent's own claim. Something stuck: get_opencode_bridge_status, then diagnose_opencode_bridge.",
 ].join("\n");
 
 const server = new McpServer({
@@ -2343,7 +2341,7 @@ async function safeOpenCodeCommand(args, cwd, timeoutMs = 1000 * 30, { forcePure
     const executionEnv = isolatedRuntime?.env || buildOpenCodeEnv();
     const commandResult = ["skills", "agent", "list"].includes(v2Command?.kind)
       ? await runSingleFlight(v2InventoryFlights, JSON.stringify([cwd, executionEnv]), () => runSpawnCommand(process.execPath,
-        [path.join(BRIDGE_RUNTIME_DIR, "bin", "opencode-v2-inventory.js"), OPENCODE_EXE], cwd, timeoutMs, executionEnv))
+        [path.join(BRIDGE_RUNTIME_DIR, "bin", "opencode-v2-inventory.js"), OPENCODE_EXE, ...(pure ? ["--bootstrap-agents"] : [])], cwd, timeoutMs, executionEnv))
       : await runCommand(OPENCODE_EXE, commandArgs, cwd, timeoutMs, executionEnv);
     result = { ...commandResult, isolatedRuntimeRoot: isolatedRuntime?.root || "" };
     if (v2Command && result.exitCode === 0) {

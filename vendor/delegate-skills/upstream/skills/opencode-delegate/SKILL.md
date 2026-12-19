@@ -75,12 +75,13 @@ commit (you will). Keep one task per brief. Full guidance and a template:
 ### 2. Dispatch
 
 For **Codex orchestration of background work**, install and configure the separate
-**codex-background** support utility first. If its MCP tools or registry are missing, stop and
-report the setup requirement; do not silently fall back to model-driven polling. Then invoke its
-registered `delegate_run` MCP tool once in place of the shell example below.
-Follow that skill for structured common arguments, unchanged provider flags and reattachment by
-runId. Keep the request pending until completion, then continue this skill's review and landing
-steps. Other orchestrators keep the shell workflow below.
+**codex-background** support utility first. If its MCP tools or registry are missing, report the
+setup requirement. When the conversation must stay available, use `delegate_submit` with
+`implementer: "opencode"`. It starts this skill's registered CLI relay directly. Save and return the
+`runId` and end the turn or do independent work. If submission is unavailable, report the need to
+reload the MCP server or start a fresh Codex session. Use `delegate_run` only when the caller chooses
+to wait in the current turn. Follow the support skill for structured arguments, unchanged provider
+flags and recovery. Other orchestrators keep the shell workflow below.
 
 Send the brief to OpenCode with the bundled helper. It wraps `opencode run`, captures the run, and
 writes a structured `result.json` — so your only job is "run a command, read a file." (`<skill-dir>`
@@ -93,6 +94,7 @@ substitute the directory above it.)
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --model <provider/model> --cd /path/to/repo
 # --model (or a --lane that sets model) is required on a fresh run
 # fleet lane from delegate-setup:           add --lane <name>  (dials apply; flags still win)
+# private OpenCode 2.x server for this run: add --standalone
 # read-only (review/diagnosis, no edits):   add --read-only   (uses the plan agent)
 # continue the previous OpenCode session:   add --resume-last  (delta brief only; keeps the model)
 # hard time limit (watchdog):               add --timeout 2h  (default: off; implementation runs routinely need 1-2h)
@@ -105,8 +107,11 @@ repo under review stays clean. It **never commits** — see step 5. Mechanics, f
 
 ### 3. Wait for completion
 
-Codex using codex-background keeps the original MCP request pending: no model-driven sleep,
-status or log polling. Use `delegate_wait` only to reattach after an interrupted request.
+For a submitted Codex run, check `delegate_result` once by `runId` on a later turn when the caller
+asks for status or resumes the work. An in-progress response returns control again. A terminal
+response proceeds to review. A submission receipt does not imply completion or schedule a new turn.
+For a blocking `delegate_run`, keep the request pending and use `delegate_wait` only to reattach after
+interruption. In both modes avoid model-driven sleep, status or log polling.
 
 The helper blocks until OpenCode finishes, so back it with whatever your orchestrator offers and resume
 when it returns:
@@ -125,15 +130,20 @@ the `finalMessage` field in `result.json` (also printed in full on stdout betwee
 
 ### 4. Review — do not trust the self-report
 
-OpenCode's `result.json` includes its own final message and any gate claims. **Re-verify, don't accept:**
+OpenCode's `result.json` includes its own final message and any gate claims. **Verify evidence, not claims:**
 
-- **Re-run the project's gates yourself** (the test/lint/build commands from step 1). Never take
-  "gates passed" on faith.
+- **Inspect check receipts.** Reuse actual results only when the checked revision/file state,
+  commands, relevant dependencies, configuration, generated inputs, fixtures and environment still
+  match the candidate. Run missing,
+  unverifiable or affected checks, required independent coordinator checks, and checks for uncovered
+  integration risks. A "gates passed" summary alone is insufficient; unchanged valid evidence does
+  not require a duplicate run. The orchestrator owns final acceptance.
 - **Read the diff** against the brief: did OpenCode do what was asked, nothing more (scope creep) and
   nothing less? `touchedFiles` in the result is your starting point.
 - **Run the relevant guard skills** on the diff if you have them installed (clean-code-guard,
   test-guard, etc. from `guard-skills`) — this skill produces the work; those skills judge it.
-- For schema/migration changes, round-trip them; for removals, grep for dangling references.
+- Require applicable migration round-trip and removal/reference-check evidence; run those checks
+  when evidence is missing, invalidated, or independent execution is required.
 
 Full checklist: [references/review-and-land.md](references/review-and-land.md).
 

@@ -1,67 +1,61 @@
 ---
 name: bridge-plan
-description: Choose direct, Light, or protected parallel execution and divide an authorized bridge task into bounded deliverables, dependencies, ownership and acceptance concerns. Use before substantial delegation; do not force a team for tiny work.
+description: "Own the single assignment plan ONLY for explicitly requested managed Bridge work: direct fallback, Bridge Direct (single or parallel) or Bridge Queue (SQLite), dependencies, scopes/resources and acceptance. Reuse accepted general delegation decisions; do not plan simple standalone *-delegate CLI or native-agent work."
 metadata:
   version: "1.0.0"
 ---
 
 # Decide and divide
 
-Input: the user's goal, relevant project state, constraints and actual available routes.
-Output: selected path with rationale, bounded deliverables, real dependencies, ownership
+Input: the user's explicit Bridge request, relevant project state, constraints and actual available Bridge routes.
+Output: selected Bridge path with rationale, bounded deliverables, real dependencies, ownership
 and acceptance concerns. The coordinator owns the completed result.
 
 ## Responsibility and inputs
 
-Own the assignment plan: decide direct versus delegated work, select the authorized
-route, and define dependencies, ownership and acceptance. `bridge-orchestrator` owns
+Own the managed Bridge assignment plan: apply accepted delegation decisions to the
+supported Bridge mode, dependencies, ownership and acceptance. `bridge-orchestrator` owns
 the conversation and worker identities; `bridge-execute` consumes the accepted plan.
 Reuse existing coordination decisions instead of restarting the orchestrator on entry.
 Use [coordination](../references/coordination.md) for the relationship with optional
-`multi-agent-balanced` guidance and the authoritative DAG record.
+`multi-agent-balanced` policy and the authoritative DAG record. General policy is
+input, not another plan. Reuse an accepted route, project plan and ownership; refine
+only missing Bridge assignments or assumptions that have actually changed. This
+skill remains usable without personal coordination skills.
 
 Read relevant instructions, current changes and real check commands once. Follow the
-user's active engineering workflow; do not enable disabled frameworks. Load only the
-selected managed guide or independent runner. Report missing required capabilities.
-Plan one status record in the current Codex Desktop conversation or its existing task
-ledger: selected account profile, scope, workspace, transport, run/job ID and next review.
+user's active engineering workflow; never activate disabled frameworks such as Superpowers or EGM.
+Load only the selected managed `bridge-delegate-*` guide. Report missing required capabilities.
+Plan one status record in the same Codex Desktop chat or its existing task
+ledger: selected account profile, scope, workspace, transport, run or job ID and next review.
 A dispatch receipt adds the actual identifier; never invent it during planning.
 
 Use
 the execution-ownership policy in [coordination](../references/coordination.md) before
-choosing a route. Small/simple work stays direct when delegation costs more; work needing
+choosing a Bridge mode. Small/simple work stays direct when delegation costs more; work needing
 the whole-project context, tightly coupled decisions, and sensitive/critical/high-impact
 implementation stays with the orchestrator. Medium tasks and independent difficult tasks
 may qualify when bounded, non-critical and verifiable without repeating the work, with
 benefit exceeding coordination costs. Difficulty and task count alone do not select a
-mode. For managed work, use `get_opencode_bridge_status` before
+mode. For managed Bridge work, use `get_opencode_bridge_status` before
 first dispatch; refresh when state/configuration changes. Load transport details only
 for the selected route, not every skill and reference on every job.
 
-| Concern | Smallest useful path |
+| Concern | Smallest useful Bridge path |
 | --- | --- |
-| Small/simple task | Orchestrator executes directly with meaningful project checks |
-| Work needing the full context, coupled decisions, or sensitive/critical/high-impact implementation | Orchestrator implements directly and owns the foundation and decisions |
-| One eligible bounded task, medium or difficult, selected for managed execution | Light: one sequential managed `run_opencode_agent` job |
-| Multiple eligible tasks with independent contracts/resources | `validate_delegation_plan`, then `run_opencode_parallel` |
-| Eligible jobs needing durable scheduling | Existing queue/pipeline tools where their actual final gates fit |
+| Small/simple task, coupled/full-context work, or sensitive/critical/high-impact implementation | Orchestrator implements directly and owns the foundation and decisions |
+| Bridge Direct (wait now): one eligible bounded task explicitly requested via Bridge | `run_opencode_agent` (isolated git worktree for writers) |
+| Bridge Direct (wait now): multiple independent eligible tasks with disjoint resources | `validate_delegation_plan`, then `run_opencode_parallel` |
+| Bridge Queue (background SQLite): long, background, or retryable batches explicitly requested via Bridge | `enqueue_opencode_job`, tracked with `list_opencode_jobs` / `get_opencode_job` / `cancel_opencode_job` |
 
-Light uses `executionMode: "light"` and one supported delegate: managed OpenCode or
-explicitly enabled/allowlisted Codex. Load the selected bridge-delegate skill. No raw
-upstream relay runs beside bridge writers. A Claude MCP client is not a Claude worker.
-An optional Pi worker uses normal bridge write jobs, not Light. It defaults to refusal,
-requires explicit unsandboxed-worktree acceptance, and supports builder/debugger file
-edits only; the coordinator owns shell/tests. Load bridge-delegate-pi only when selected.
+Bridge execution uses only two modes — **Bridge Direct** (synchronous) and **Bridge Queue** (SQLite-backed asynchronous) — with managed OpenCode or explicitly enabled/allowlisted Codex (or explicitly accepted `unsandboxed-worktree` Pi for builder/debugger file edits). Load the selected `bridge-delegate-*` guide. No raw upstream relay runs beside bridge writers. A Claude or Antigravity MCP client is an orchestrator, not a managed worker.
 
-If the user selects an installed original `*-delegate` skill, classify it as independent
-delegation and follow that skill's prerequisites/relay workflow. It is not protected
-Light/Parallel: do not promise bridge locks, scope, isolation or integration receipts.
-An original skill selection takes precedence over the managed mode table above. Keep
-its upstream entrypoint, relay and support-tool procedure unchanged; do not redirect it
-to Light or prepend Bridge health/worktree/integration steps because Bridge is available.
-Assign an exclusive approved workspace/resource set, never overlapping an active bridge
-writer. Read only the selected skill; installing it does not authorize its provider,
-fleet configuration or background-service bootstrap.
+Any delegation request that does NOT explicitly name Bridge — or that names an installed
+standalone `*-delegate` skill (`opencode-delegate`, `codex-delegate`, `agy-delegate`, etc.) —
+leaves this Bridge planning workflow immediately and uses that simple standalone `*-delegate`
+skill directly (brief, relay or `delegate_submit`, and diff review). Do not promise or inject
+Bridge locks, Scope Contracts, worktrees, health checks or integration receipts into standalone
+delegation. Keep standalone workspaces disjoint from active Bridge writers.
 
 Compare useful work with briefing, startup, repeated discovery, review and integration.
 Group shared discovery; split coherent acceptance concerns. Do not create planner,

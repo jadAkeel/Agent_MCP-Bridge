@@ -4,8 +4,10 @@ Source: https://github.com/amElnagdy/delegate-skills
 Pinned revision: 3aa72d681a79e2a9d09bd9a316353003ae1cb4a7
 Copyright (c) 2026 Ahmed Mohammed (amElnagdy). Distributed under the included MIT LICENSE.
 
-The files in upstream/skills/ are unchanged copies of the 18 original delegate skills
-and the delegate-setup/codex-background support utilities at this revision. The installer
+The files in upstream/skills/ preserve the 18 original delegate skills and the
+delegate-setup/codex-background support utilities at this revision, with the MIT-licensed
+OpenCode submission (`delegate_submit` and `delegate_result`), OpenCode 2.x `--standalone`,
+and check-receipt extensions applied to codex-background and opencode-delegate. The installer
 adds this notice and LICENSE to each selected installed folder. Source package integrity
 is pinned in skill-package-manifest.json. Updating upstream requires review and new pins.
 

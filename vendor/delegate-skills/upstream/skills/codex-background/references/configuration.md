@@ -156,8 +156,10 @@ re-polls. Running bootstrap later migrates a manual setup into the managed block
 
 ## Codex host behavior
 
-Restart/reload the MCP connection after changing the registry. Invoke the exposed MCP tool directly,
-or through a host execution primitive that keeps the outer request pending for its full budget.
+Restart/reload the MCP connection after changing the registry or server code. Let active
+delegations finish first, since shutting down their owning connection aborts them.
+For blocking calls, invoke the exposed MCP tool directly or through a host execution
+primitive that keeps the outer request pending for its full budget.
 An outer execution wrapper with a short yield timeout can resume model inference independently of
 this server. Do not drive functions.exec/wait, sleep or status loops to wait for delegation.
 The adapter cannot override Desktop/App Server's host timeout or scheduling policy. Validate the
@@ -170,6 +172,12 @@ reasoning tokens in Desktop.
   outputDirectory and positive integer relayTimeoutSeconds. Optional relayArgs is a string array.
   No executable/relay paths or other fields are accepted. Common --brief, --cd, --out-dir and
   --timeout flags, including equals syntax, cannot occur in relayArgs.
+- delegate_submit accepts the same arguments with implementer set to opencode. It returns
+  a submitted receipt after claiming and spawning the supervised run, before relay completion.
+  Save runId and use the same live server until the run closes.
+- delegate_result takes only runId. Use it once on a later turn. It returns in_progress
+  for a live run, the terminal outcome if present, or recovery_required for unresolved state.
+  Submission does not schedule a new turn or relax any launch/ownership checks.
 - delegate_wait requires only runId. It waits on the original owned job or returns its persisted
   terminal outcome. Use it for reattachment after interruption, never as periodic status polling.
 - delegate_abort requires only runId. It stops a currently owned job and waits for closure.

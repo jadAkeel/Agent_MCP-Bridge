@@ -12,6 +12,7 @@ import { isMainModule, requireSelfTestRun, selfTestPassed } from "./main-module.
 import { resolvePluginManifestEntryPath } from "./plugin-manifest-paths.js";
 import { recordCliFailure } from "./ops-log.js";
 import { resolveNpmCli } from "./npm-cli.js";
+import { OPENCODE_V2_PURE_VERSION, v2PureConfig } from "../lib/opencode-v2.js";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 const SOURCE_ROOT = path.resolve(path.dirname(SCRIPT_PATH), "..");
@@ -24,13 +25,8 @@ const LEGACY_PUBLISH_ENTRIES = Object.freeze([
   "vendor/delegate-skills",
   "skill-package-manifest.json",
   "LICENSE",
-  "docs/ONBOARDING.md",
-  "docs/CROSS-PLATFORM.md",
-  "docs/PLATFORM-VERIFICATION.md",
-  "docs/DELEGATE-AUDIT.md",
-  "docs/SKILL-SCENARIOS.md",
-  "docs/CURSOR.md",
-  "docs/pi-worker.md",
+  "README.md",
+  "docs",
   "bin",
   "lib",
   "tests",
@@ -44,6 +40,7 @@ const LEGACY_PUBLISH_ENTRIES = Object.freeze([
 
 const RELEASE_PROFILES = Object.freeze({
   legacy: LEGACY_PUBLISH_ENTRIES,
+  "pure-v2": LEGACY_PUBLISH_ENTRIES,
 });
 
 function normalizeFilesystemCase(value) {
@@ -137,7 +134,7 @@ async function readPinnedRegularFile(filePath, expectedSha256, label) {
   return content;
 }
 
-async function stageReleaseOpenCodeConfig({ sourceRoot, staging, destination }) {
+async function stageReleaseOpenCodeConfig({ sourceRoot, staging, destination, profile = "legacy" }) {
   const sourceManifestPath = path.join(sourceRoot, "opencode", "plugin-integrity-manifest.json");
   const sourceManifest = JSON.parse(await readFile(sourceManifestPath, "utf8"));
   if (
@@ -169,9 +166,14 @@ async function stageReleaseOpenCodeConfig({ sourceRoot, staging, destination }) 
     if (!namedPath || normalizeFilesystemCase(namedPath) !== normalizeFilesystemCase(sourcePath)) {
       throw new Error(`${label} must be bound to the canonical source-tree file ${sourcePath} (write it as opencode/${basename}).`);
     }
-    const content = await readPinnedRegularFile(sourcePath, String(entry.sha256 || "").toLowerCase(), label);
+    let content = await readPinnedRegularFile(sourcePath, String(entry.sha256 || "").toLowerCase(), label);
     if (/(?:^|[,{]\s*)["']?(?:api[-_]?key|access[-_]?token|refresh[-_]?token|authorization|cookie|credential|password|private[-_]?key|secret)["']?\s*:/im.test(content.toString("utf8"))) {
       throw new Error(`${label} contains a credential-bearing key and cannot be published into the release.`);
+    }
+    if (profile === "pure-v2" && basename === "opencode.jsonc") {
+      content = Buffer.from(`${JSON.stringify(v2PureConfig(content.toString("utf8")), null, 2)}\n`);
+      entry.sha256 = createHash("sha256").update(content).digest("hex");
+      entry.plugins = [];
     }
     const stagedPath = path.join(staging, "opencode", basename);
     await writeFile(stagedPath, content, { flag: "wx" });
@@ -288,7 +290,7 @@ async function buildRelease({
       });
     }
     if (installDependencies) await dependencyInstaller(staging);
-    await stageReleaseOpenCodeConfig({ sourceRoot: resolvedSourceRoot, staging, destination: resolvedDestination });
+    await stageReleaseOpenCodeConfig({ sourceRoot: resolvedSourceRoot, staging, destination: resolvedDestination, profile });
     if (afterStagingHook) await afterStagingHook({ staging, destination: resolvedDestination });
 
     const releaseFiles = (await listExactFiles(staging)).sort();
@@ -302,7 +304,7 @@ async function buildRelease({
     const sortedFiles = Object.fromEntries(Object.entries(files).sort(([left], [right]) => left.localeCompare(right)));
     const manifestDocument = profile === "legacy"
       ? { version: 1, files: sortedFiles }
-      : { version: 1, profile, files: sortedFiles };
+      : { version: 1, profile, openCodeVersion: OPENCODE_V2_PURE_VERSION, files: sortedFiles };
     const manifestContent = `${JSON.stringify(manifestDocument, null, 2)}\n`;
     const manifestPath = path.join(staging, "release-manifest.json");
     await writeFile(manifestPath, manifestContent, { encoding: "utf8", flag: "wx" });
@@ -341,6 +343,7 @@ async function runSelfTest() {
       "vendor/delegate-skills/LICENSE",
       "skill-package-manifest.json",
       "LICENSE",
+      "README.md",
       "docs/ONBOARDING.md",
       "docs/CROSS-PLATFORM.md",
       "docs/PLATFORM-VERIFICATION.md",
@@ -409,6 +412,23 @@ async function runSelfTest() {
     const rewrittenPluginManifest = JSON.parse(await readFile(path.join(successfulDestination, "opencode", "plugin-integrity-manifest.json"), "utf8"));
     assert.equal(rewrittenPluginManifest.configs[0].path, path.join(successfulDestination, "opencode", "opencode.jsonc"));
     assert.equal(rewrittenPluginManifest.settings[0].path, path.join(successfulDestination, "opencode", "antigravity.json"));
+
+    // Pure V2 artifacts must carry the same plugin-free configuration as setup,
+    // rather than copying the legacy plugin config into an immutable release.
+    await writeFile(sourceConfigPath, JSON.stringify({ plugin: ["@example/not-installed@1.0.0"], permission: { "*": "allow" } }));
+    await writeSourcePluginManifest();
+    const pureDestination = path.join(releases, "pure-v2");
+    await buildRelease({ sourceRoot: source, destination: pureDestination, profile: "pure-v2", publishEntries });
+    const pureConfig = JSON.parse(await readFile(path.join(pureDestination, "opencode", "opencode.jsonc"), "utf8"));
+    assert.deepEqual(pureConfig.plugins, []);
+    assert.equal(pureConfig.plugin, undefined);
+    assert.equal(pureConfig.permission["*"], "deny");
+    const pureManifest = JSON.parse(await readFile(path.join(pureDestination, "release-manifest.json"), "utf8"));
+    assert.equal(pureManifest.openCodeVersion, OPENCODE_V2_PURE_VERSION);
+    assert.equal(pureManifest.profile, "pure-v2");
+    assert.equal(pureManifest.files["opencode/opencode.jsonc"], await sha256File(path.join(pureDestination, "opencode", "opencode.jsonc")));
+    await writeFile(sourceConfigPath, "{\"plugin\":[]}\n");
+    await writeSourcePluginManifest();
 
     // B-037: the committed manifest names its files repository-relative, so the same manifest
     // builds from a copy of the tree at another path; the staged manifest still carries the
@@ -593,7 +613,7 @@ async function main() {
   const profile = profileIndex >= 0 ? String(process.argv[profileIndex + 1] || "").trim() : "legacy";
   const rawDestination = String(process.argv.filter((arg, index) => index !== profileIndex && index !== profileIndex + 1 && index > 1)[0] || "").trim();
   if (!rawDestination) {
-    throw new Error("Usage: node bin/build-release.js [--profile legacy] <new-absolute-release-directory>");
+    throw new Error("Usage: node bin/build-release.js [--profile legacy|pure-v2] <new-absolute-release-directory>");
   }
   const result = await buildRelease({ destination: rawDestination, profile, installDependencies: true });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);

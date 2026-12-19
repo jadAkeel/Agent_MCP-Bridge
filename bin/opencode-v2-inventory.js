@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // V2's skill.list does not await plugin initialization. Warm agent.list on the SAME
 // private server first; separate `api --standalone` calls would start different servers.
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { randomBytes } from "node:crypto";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
@@ -28,6 +29,15 @@ try {
   ]);
   const base = new URL(ready.url);
   if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname)) throw new Error("Probe server must be on loopback.");
+  if (process.argv[3] === "--bootstrap-agents") {
+    // 2.4's API lists registrations without loading the configured markdown roles.
+    // The native debug command initializes those roles and skills on this SAME
+    // private server. A separate --standalone command would attest another server.
+    await promisify(execFile)(executable, ["debug", "agents", "--server", base.href], {
+      cwd: process.cwd(), env: { ...process.env, OPENCODE_PASSWORD: password },
+      windowsHide: true, timeout: 90_000, maxBuffer: 4 * 1024 * 1024,
+    });
+  }
   const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString("base64")}` };
   const get = async (url) => {
     const response = await fetch(new URL(url, base), { headers, signal: AbortSignal.timeout(90_000) });

@@ -2,8 +2,8 @@
 
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
-import { homedir } from "node:os";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual, promisify } from "node:util";
@@ -13,6 +13,8 @@ import { inventory as gcInventory } from "./bridge-gc.js";
 import { libPinError } from "./lib-digest.js";
 import { isMainModule } from "./main-module.js";
 import { opencodeDatabaseHealth, readOpsLog, recordCliFailure, summarizeFaults, summarizeIncidents } from "./ops-log.js";
+import { parse as parseToml } from "smol-toml";
+import { OPENCODE_V2_PURE_VERSION, OPENCODE_V2_PLUGIN_VERSION } from "../lib/opencode-v2.js";
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "opencode";
@@ -113,6 +115,31 @@ function errorMessage(error) {
   return String(error?.message || error).split(/\r?\n/)[0];
 }
 
+// Probe only the configured native binary in a disposable home. No provider login,
+// user plugins, MCP servers or model calls are needed for --version.
+async function openCodeIdentity(entry, probe = execFileAsync) {
+  const executable = String(entry?.env.CODEX_OPENCODE_EXECUTABLE || "").trim();
+  const profile = entry?.env.CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS === "true" ? "gemini" : "pure";
+  const expectedVersion = profile === "pure" ? OPENCODE_V2_PURE_VERSION : OPENCODE_V2_PLUGIN_VERSION;
+  const result = { executable, profile, version: "", expectedVersion, status: "not-probed", error: "" };
+  if (!executable) return result;
+  if (!path.isAbsolute(executable) || /\.(cmd|bat|ps1)$/i.test(executable)) {
+    return { ...result, status: "unavailable", error: "Configure an absolute native OpenCode executable, not a shell launcher." };
+  }
+  const scratch = await mkdtemp(path.join(tmpdir(), "bridge-doctor-version-"));
+  try {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => /^(PATH|PATHEXT|SYSTEMROOT|WINDIR|TEMP|TMP)$/i.test(key)));
+    Object.assign(env, { HOME: scratch, USERPROFILE: scratch, XDG_CONFIG_HOME: scratch, XDG_DATA_HOME: scratch, XDG_CACHE_HOME: scratch, XDG_STATE_HOME: scratch });
+    const { stdout } = await probe(executable, ["--version"], { env, windowsHide: true, timeout: 15_000, maxBuffer: 64 * 1024 });
+    const version = /^(?:opencode v)?(\d+\.\d+\.\d+)\s*$/.exec(stdout.trim())?.[1] || "";
+    return { ...result, version, status: !version ? "unavailable" : version.startsWith("2.") && version !== expectedVersion ? "mismatch" : "available" };
+  } catch {
+    return { ...result, status: "unavailable", error: "The configured OpenCode --version probe failed; check the native executable path." };
+  } finally {
+    await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
+}
+
 function comparable(value) {
   const resolved = path.resolve(String(value || ""));
   return process.platform === "win32" ? resolved.toLowerCase() : resolved;
@@ -204,12 +231,18 @@ async function runDailyDoctor({ configPath, cwd, claudeConfigPath = defaultClaud
   const warnings = [];
   const git = await gitSnapshot(cwd);
   let entry = null;
+  let registrationEnabled = null;
   try {
     entry = await loadMcpEntry(configPath);
+    registrationEnabled = parseToml(await readFile(configPath, "utf8"), { integersAsBigInt: "asNeeded" }).mcp_servers.opencode.enabled !== false;
   } catch (error) {
     failures.push({ check: "config", message: `Cannot read the ${SERVER_NAME} entry from ${configPath}: ${errorMessage(error)}` });
   }
   let release = { integrityMode: "unverified", releaseRoot: "" };
+  const openCode = await openCodeIdentity(entry);
+  if (["mismatch", "unavailable"].includes(openCode.status)) {
+    failures.push({ check: "opencode-version", message: openCode.error || `Configured OpenCode ${openCode.version} differs from the ${openCode.profile} V2 target ${openCode.expectedVersion}. Review the native executable selection before activation.` });
+  }
   if (entry) {
     const pinFailures = await integrityPinFailures(entry);
     failures.push(...pinFailures);
@@ -234,7 +267,7 @@ async function runDailyDoctor({ configPath, cwd, claudeConfigPath = defaultClaud
   warnings.push(...quarantines.warnings);
   const housekeeping = await gcInventory(stateDir, { apply: false, includeRetained: false, olderThanDays: 7, pruneDatabases: true, deleteBranches: false });
   if (String(entry?.env.CODEX_OPENCODE_REQUIRE_RUNTIME_MODEL_EVIDENCE || "").trim().toLowerCase() === "true") {
-    warnings.push("CODEX_OPENCODE_REQUIRE_RUNTIME_MODEL_EVIDENCE=true: OpenCode 1.17.13 emits no runtime provider/model identity, so every real agent run ends with opencode_model_evidence_required. Set it to false and use per-job modelRequirement.requireRuntimeEvidence when exact identity matters.");
+    warnings.push("Runtime model evidence is required. A version/health check does not prove provider access or model identity; a separately authorized job must supply observed runtime evidence. Keep the requirement enabled when that proof is needed.");
   }
   if (entry && String(entry.env.CODEX_OPENCODE_SOURCE_DIRT_POLICY || "strict").trim().toLowerCase() === "strict") {
     warnings.push("CODEX_OPENCODE_SOURCE_DIRT_POLICY is strict: any uncommitted change in a target repository blocks writer worktrees. unrelated_ok tolerates changes outside the job scope.");
@@ -268,10 +301,13 @@ async function runDailyDoctor({ configPath, cwd, claudeConfigPath = defaultClaud
     cwd: path.resolve(cwd),
     stateDir,
     bridge: {
+      registrationEnabled,
+      doctorRoot: path.dirname(path.dirname(fileURLToPath(import.meta.url))),
       serverPath: entry?.args[0] || "",
       integrityMode: release.integrityMode,
       releaseRoot: release.releaseRoot,
     },
+    openCode,
     failures,
     git,
     state: state.summary,
@@ -286,7 +322,12 @@ function formatReport(report) {
     `Bridge daily doctor: ${report.ok ? "healthy" : "attention required"}.`,
     `Duration: ${report.durationMs} ms`,
     `Integrity: ${report.bridge.integrityMode}`,
+    `Registration: ${report.bridge.registrationEnabled === null ? "unknown" : report.bridge.registrationEnabled ? "enabled" : "disabled (on demand)"}`,
+    `Doctor source: ${report.bridge.doctorRoot}`,
     `Server: ${report.bridge.serverPath}`,
+    `Release: ${report.bridge.releaseRoot || "working tree / unverified"}`,
+    `OpenCode: ${report.openCode.version || "not verified"} (${report.openCode.profile}; V2 target ${report.openCode.expectedVersion}; ${report.openCode.status})`,
+    `OpenCode executable: ${report.openCode.executable || "not explicitly configured"}`,
     `Git: ${report.git.ok ? (report.git.clean ? "clean" : `dirty (${report.git.changedEntries} entries)`) : "unavailable"}`,
     `State: databases=${report.state.databases}, integrityFailures=${report.state.integrityFailures}, foreignKeys=${report.state.foreignKeyViolations}, expiredJobs=${report.state.expiredActiveJobs}, expiredPipelines=${report.state.expiredActivePipelines}, unresolvedIntegrations=${report.state.unresolvedIntegrationOperations ?? 0}, leaselessActiveJobs=${report.state.activeJobsWithoutLease ?? 0}`,
     `Housekeeping: worktrees=${report.housekeeping.worktrees}, removableNow=${report.housekeeping.removableWorktrees}, deadDatabases=${report.housekeeping.removableDatabases}, staleRegistryRows=${report.housekeeping.staleRegistryRows}`,
@@ -321,4 +362,4 @@ if (isMainModule(import.meta.url)) {
   });
 }
 
-export { claudeEntryComparison, formatReport, gitSnapshot, integrityPinFailures, parseArguments, quarantineFindings, runDailyDoctor };
+export { claudeEntryComparison, formatReport, gitSnapshot, integrityPinFailures, openCodeIdentity, parseArguments, quarantineFindings, runDailyDoctor };

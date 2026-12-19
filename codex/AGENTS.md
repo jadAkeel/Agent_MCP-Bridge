@@ -24,10 +24,11 @@
 
 ## Global Skills
 
-### DAGs and OpenCode Light
+### Simple Delegation, DAGs, and Explicit Bridge
 
+- Default delegation stays simple and outside Bridge: any delegation request that does NOT explicitly name Bridge (or names `opencode-delegate`, `codex-delegate`, `agy-delegate`, etc.) uses the standalone `*-delegate` skill directly (for OpenCode in Codex, using `delegate_submit` via `codex-background` when keeping the conversation available). Do not route ordinary delegation into `bridge-orchestrator`, `bridge-plan`, Bridge MCP tools, locks, worktrees or integration receipts.
+- Use managed Bridge (`bridge-orchestrator`, `bridge-plan`, `bridge-execute` with **Bridge Direct** `run_opencode_agent` / `run_opencode_parallel` or **Bridge Queue** `enqueue_opencode_job`) ONLY when the user explicitly requests Bridge by name.
 - When the user requests a DAG and the project has an approved Beads workspace, follow `docs/ORCHESTRATOR-DAG.md` in the Bridge checkout. Use Beads for task status and dependencies. Keep the approved plan as the specification and retain review, tests, integration, and dependency release with the orchestrator.
-- Interpret unqualified OpenCode Light as a single eligible task using the standalone `opencode-delegate` skill with the optional submission adapter documented in `adapters/codex-background-submit/README.md`. Return the run ID after dispatch and use it on a later turn. Use an approved exclusive workspace. Interpret explicit Bridge Light or `executionMode: "light"` as managed Bridge execution. For eligible managed work where the conversation must stay available, use the Bridge queue when it fits the authorized scope, model, and permissions.
 - Keep optional helper services disabled while idle. Start only the helper needed for authorized work. Track its owner, live jobs, pending calls, and uncollected results. After the last caller finishes, verify the instance is idle, stop the owned helper, and restore temporary configuration. Keep a shared instance running while another caller still needs it or ownership remains uncertain.
 
 ### Available skills

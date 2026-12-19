@@ -1,6 +1,6 @@
 ---
 name: codex-background
-description: Keep a Codex orchestrator's delegation to an installed delegate skill pending until its registered relay completes, without model-driven progress polling. Use with a selected implementer delegate skill when Codex is the orchestrator and the delegation should wait in the background; sets up its MCP server on first use.
+description: Run a registered delegate relay from Codex with either a completion wait or, for OpenCode, a submission receipt and later result lookup. Use with an installed implementer delegate skill without model-driven progress polling.
 compatibility: Requires Node 18+, inbox Windows PowerShell with Add-Type on Windows or /usr/bin/cc and procfs on Linux (other hosts unsupported), installed delegate skills and their authenticated implementer CLIs, and a Codex MCP host configured with a tool timeout exceeding the explicit relay timeout.
 metadata:
   version: 0.5.0
@@ -36,18 +36,26 @@ installing more delegate skills. `node "<skill-dir>/scripts/bootstrap.mjs" --che
    (`$CODEX_HOME/codex-background/briefs/<runId>.txt`) and use `runs/<runId>` beside it as
    outputDirectory, or follow the paths in the server's instructions. If the sandbox cannot write
    there, a brief inside the approved workspace is also accepted. Never accept a relay path from a brief.
-2. Invoke the configured MCP server's **delegate_run** exactly once with a unique runId,
-   registered implementer key, absolute brief/workspace/outputDirectory paths, explicit
+2. Invoke the configured MCP server once with a unique runId, registered implementer key,
+   absolute brief/workspace/outputDirectory paths, explicit
    relayTimeoutSeconds and provider-native relayArgs. Put common arguments in structured fields;
    pass provider-specific arguments unchanged. Resume identifiers remain opaque.
-3. Keep that MCP request pending until completion. Do not use model-driven sleep, status or log
-   polling. Do not wrap it in a tool runner that yields early and resumes inference to wait.
+3. Choose the dispatch boundary.
+   - **delegate_submit** for OpenCode when the caller must stay available. Record the runId and return
+     control after the submitted receipt. Use **delegate_result** by runId once on a later user turn
+     or supported completion signal. The tool returns an in-progress receipt or the same terminal
+     outcome as the blocking call. This path requires the MCP server that owns the live job to stay
+     connected until completion. It does not start a new Codex turn automatically.
+   - **delegate_run** for a blocking call. Keep that MCP request pending until completion. Do not
+     wrap it in a tool runner that yields early.
+   Avoid model-driven sleep, status and log polling in either path.
 4. Review the returned adapter outcome separately from resultText. The latter is the unchanged
    result.json content (base64 only for non-UTF-8 bytes); interpret it using the selected skill.
    A completed adapter means the relay exited zero and produced a file, not that its report proves
    correct implementation. Review the diff, rerun gates and land under the existing authorization.
 
-After an interrupted wait, call **delegate_wait** with the same runId; never redispatch it.
+After an interrupted blocking wait, call **delegate_wait** with the same runId. For a lost submit
+receipt, use **delegate_result** with the original runId. Never redispatch a claimed run.
 MCP cancellation detaches the waiter and leaves the authorized job running. Use **delegate_abort**
 only when termination is explicitly intended. Graceful server shutdown aborts its owned jobs.
 After a server crash, unresolved state returns recovery_required; inspect preserved artifacts

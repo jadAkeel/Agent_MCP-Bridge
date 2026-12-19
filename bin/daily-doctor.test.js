@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { formatReport, runDailyDoctor } from "./daily-doctor.js";
+import { formatReport, openCodeIdentity, runDailyDoctor } from "./daily-doctor.js";
 
 const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
@@ -197,4 +197,38 @@ test("--quarantine-max-age-min takes whole minutes", async () => {
   assert.equal(parseArguments(["--quarantine-max-age-min", "5"]).quarantineMaxAgeMinutes, 5);
   assert.equal(parseArguments([]).quarantineMaxAgeMinutes, 30);
   assert.throws(() => parseArguments(["--quarantine-max-age-min", "x"]), /whole number of minutes/);
+});
+
+test("doctor identifies the configured native runtime in an isolated home and preserves exact profile pins", async () => {
+  const executable = path.join(tmpdir(), "opencode-doctor-fixture.exe");
+  let scratch;
+  const probe = async (command, args, options) => {
+    assert.equal(command, executable);
+    assert.deepEqual(args, ["--version"]);
+    scratch = options.env.HOME;
+    assert.equal(options.env.XDG_CONFIG_HOME, scratch);
+    assert.notEqual(scratch, process.env.USERPROFILE);
+    assert.equal(options.env.OPENAI_API_KEY, undefined);
+    return { stdout: "opencode v2.4.2\n" };
+  };
+  const env = { CODEX_OPENCODE_EXECUTABLE: executable, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "false" };
+  const pure = await openCodeIdentity({ env }, probe);
+  assert.equal(pure.status, "available");
+  assert.equal(pure.version, "2.4.2");
+  assert.throws(() => readFileSync(path.join(scratch, "anything")), /ENOENT/);
+  assert.equal((await openCodeIdentity({ env: { ...env, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "true" } }, probe)).status, "mismatch");
+  assert.equal((await openCodeIdentity({ env }, async () => { throw new Error("private-marker"); })).error.includes("private-marker"), false);
+});
+
+test("disabled registration remains visible without activating or editing client configuration", async () => {
+  const f = fixture();
+  try {
+    const configPath = path.join(f.root, "config.toml");
+    writeFileSync(configPath, readFileSync(configPath, "utf8").replace("[mcp_servers.opencode]", "[mcp_servers.opencode]\nenabled = false"));
+    const before = readFileSync(configPath, "utf8");
+    const report = await f.run();
+    assert.equal(report.bridge.registrationEnabled, false);
+    assert.match(formatReport(report), /Registration: disabled \(on demand\)/);
+    assert.equal(readFileSync(configPath, "utf8"), before);
+  } finally { f.cleanup(); }
 });

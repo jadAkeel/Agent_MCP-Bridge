@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, writeFile, rm } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { v2AgentMetadata, v2BridgeCommand, v2BridgeOutput, v2ModelEvents } from "../lib/opencode-v2.js";
@@ -57,13 +60,21 @@ test("V2 run flags pin model variant and never use removed flags or shared serve
 test("V2 skill inventory retains authoritative origins", () => {
   assert.deepEqual(JSON.parse(v2BridgeOutput(v2BridgeCommand(["debug","skill"]), JSON.stringify({data:[{id:"builder-safety",path:"/managed/skills/builder-safety/SKILL.md"}]}))), [{name:"builder-safety",location:"/managed/skills/builder-safety/SKILL.md"}]);
   assert.throws(() => v2BridgeOutput(v2BridgeCommand(["debug","skill"]), "[]"), /inventory/);
+  const skills = JSON.parse(v2BridgeOutput({ kind: "skills" }, JSON.stringify({ data: [
+    { id: "opencode", path: "skill://opencode/SKILL.md" },
+    { id: "browser", path: "/untrusted/browser/SKILL.md" },
+    { id: "builder-safety", path: "skill://builder-safety/SKILL.md" },
+  ] })));
+  assert.equal(skills[0].location, "<built-in>");
+  assert.equal(skills[1].location, "/untrusted/browser/SKILL.md");
+  assert.equal(skills[2].location, "skill://builder-safety/SKILL.md");
 });
 
 test("V2 pure policy refuses external plugins and active MCP in either config format", async () => {
   const root = await mkdtemp(path.join(tmpdir(),"bridge-v2-policy-"));
   const config = path.join(root,"config");
   await mkdir(config);
-  const {verifyExternalPluginPolicyUnshared: verify} = createPluginPolicyRuntime({CONFIG:{openCodeCliMajor:"2",allowExternalPlugins:false},DEFAULT_OPENCODE_CONFIG_DIR:config,buildOpenCodeEnv:()=>({HOME:root}),runCommand:async()=>({exitCode:0,stdout:"opencode v2.2.2"})});
+  const {verifyExternalPluginPolicyUnshared: verify} = createPluginPolicyRuntime({CONFIG:{openCodeCliMajor:"2",allowExternalPlugins:false},DEFAULT_OPENCODE_CONFIG_DIR:config,buildOpenCodeEnv:()=>({HOME:root}),runCommand:async()=>({exitCode:0,stdout:"opencode v2.4.2"})});
   try {
     for (const bad of [{plugin:["bad@1.0.0"]},{plugins:[{package:"bad"}]},{mcp:{bad:{type:"local",command:["bad"]}}}]) {
       await writeFile(path.join(config,"opencode.json"),JSON.stringify(bad));
@@ -83,8 +94,11 @@ test("installer qualifies exact V2 pure, gates V2 Gemini package roots and refus
   const options = parseArguments(["--client","codex","--skills"]);
   const commands = {git:{command:"git",args:[]},opencode:{command:"opencode",args:[]},codex:{command:"codex",args:[]},claude:null};
   const probe = (version,profile="pure") => preflight({...options,profile},{env:process.env,commands,log:()=>{},run:command=>({status:command?0:1,stdout:version})});
-  assert.equal(probe("opencode v2.2.2").ok,true);
-  assert.equal(probe("2.2.2").commands.openCodeMajor,"2");
+  assert.equal(probe("opencode v2.4.2").ok,true);
+  assert.equal(probe("2.4.2").commands.openCodeMajor,"2");
+  assert.equal(probe("2.2.2").ok,false);
+  assert.equal(probe("2.4.4").ok,false);
+  assert.equal(probe("2.4.2","gemini").ok,false);
   assert.equal(probe("2.2.1").ok,false);
   assert.equal(probe("2.2.2","gemini").ok,false);
   const prefix = await mkdtemp(path.join(tmpdir(), "bridge-v2-installer-plugin-"));
@@ -102,6 +116,25 @@ test("installer qualifies exact V2 pure, gates V2 Gemini package roots and refus
     assert.equal(preflight(oldPackage,{env:process.env,commands,log:()=>{},run:command=>({status:command?0:1,stdout:"opencode v2.2.2"})}).ok,false);
   } finally { await rm(prefix,{recursive:true,force:true}); }
   assert.throws(()=>parseArguments(["--opencode-executable","relative"]), /absolute native/);
+});
+
+test("pure V2 execution uses its own exact pin without widening the plugin route", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "bridge-v2-pure-pin-"));
+  try {
+    let version = "opencode v2.4.2";
+    const config = { openCodeCliMajor: "2", allowExternalPlugins: false };
+    const { verifyExternalPluginPolicyUnshared: verify } = createPluginPolicyRuntime({
+      CONFIG: config, DEFAULT_OPENCODE_CONFIG_DIR: root, buildOpenCodeEnv: () => ({ HOME: root }),
+      runCommand: async () => ({ exitCode: 0, stdout: version }),
+    });
+    assert.equal((await verify()).ok, true);
+    for (version of ["opencode v2.2.2", "opencode v2.4.4", "opencode v2.4.2 extra"]) {
+      assert.equal((await verify()).errorType, "opencode_version_unsupported");
+    }
+    version = "opencode v2.4.2";
+    config.allowExternalPlugins = true;
+    assert.equal((await verify()).errorType, "opencode_version_unsupported");
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("V2 observed model comes from this fresh native session, never the requested label or another session", async () => {
@@ -128,4 +161,38 @@ test("V2 runtime refuses an upgraded binary before attestation or inference", as
   const result=await runtime.verifyExternalPluginPolicyUnshared();
   assert.equal(result.ok,false);
   assert.equal(result.errorType,"opencode_version_unsupported");
+});
+
+test("native V2 pure discovery loads managed roles and skills on the same private server", {
+  skip: !process.env.BRIDGE_TEST_V2_EXECUTABLE && "Set BRIDGE_TEST_V2_EXECUTABLE to the native qualified binary; no provider inference.",
+  timeout: 90_000,
+}, async () => {
+  const { isolatedRunnerEnvironment } = await import("./isolated-runner-checks.js");
+  const { root, env } = await isolatedRunnerEnvironment();
+  const source = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  try {
+    const config = path.join(env.XDG_CONFIG_HOME, "opencode");
+    await mkdir(config, { recursive: true });
+    for (const dir of ["agents", "skills"]) await cp(path.join(source, "opencode", dir), path.join(config, dir), { recursive: true });
+    await writeFile(path.join(config, "opencode.jsonc"), JSON.stringify({ plugins: [], permission: { "*": "deny", read: "allow", glob: "allow", grep: "allow", skill: "allow" } }));
+    Object.assign(env, { OPENCODE_CONFIG_DIR: config, OPENCODE_CONFIG_PROJECT_DISABLE: "true", OPENCODE_DISABLE_CLAUDE_CODE: "true", OPENCODE_DISABLE_AUTOUPDATE: "true", OPENCODE_DISABLE_MODELS_FETCH: "true" });
+    const run = promisify(execFile);
+    const executable = process.env.BRIDGE_TEST_V2_EXECUTABLE;
+    const version = await run(executable, ["--version"], { cwd: root, env, windowsHide: true, timeout: 15_000 });
+    assert.equal(version.stdout.trim(), `opencode v${v2.OPENCODE_V2_PURE_VERSION}`);
+    const inventory = await run(process.execPath, [path.join(source, "bin", "opencode-v2-inventory.js"), executable, "--bootstrap-agents"], { cwd: root, env, windowsHide: true, timeout: 60_000, maxBuffer: 4 * 1024 * 1024 });
+    const result = JSON.parse(inventory.stdout);
+    const effectiveSkills = JSON.parse(v2BridgeOutput({ kind: "skills" }, inventory.stdout));
+    for (const skill of effectiveSkills) {
+      assert.ok(skill.location === "<built-in>" || path.resolve(skill.location).startsWith(config + path.sep), `unattested native skill origin ${skill.name}: ${skill.location}`);
+    }
+    for (const role of ["planner", "architect", "builder", "debugger", "reviewer", "tester", "opencode-orchestrator-mcp-planner", "opencode-orchestrator-mcp-contractor", "opencode-orchestrator-standalone"]) {
+      assert.ok(result.agents.some(agent => agent.id === role), `missing managed role ${role}`);
+    }
+    assert.equal(v2AgentMetadata(result.agents.find(agent => agent.id === "reviewer")).tools.edit, false);
+    assert.equal(v2AgentMetadata(result.agents.find(agent => agent.id === "builder")).tools.edit, true);
+    for (const name of ["builder-safety", "code-review-checklist", "task-packet"]) {
+      assert.ok(result.skills.some(skill => skill.id === name && path.resolve(skill.path).startsWith(config + path.sep)), `missing managed skill origin ${name}`);
+    }
+  } finally { await rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 125 }); }
 });

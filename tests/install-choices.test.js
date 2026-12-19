@@ -26,22 +26,29 @@ test("the installer separates client, bridge worker and original skills, with ex
   assert.ok(messages.some(message => /outside bridge controls/.test(message)));
 });
 
-test("blank/default answers keep original skills absent and Pi disabled without inventing consent", async () => {
+test("blank/default answers install standalone delegate skills by default and keep Pi disabled without inventing consent", async () => {
   const normal = await choose([], ["", "", "", ""]);
   assert.equal(normal.options.client, "auto");
   assert.deepEqual(normal.options.workers, ["opencode"]);
-  assert.deepEqual(normal.options.standaloneDelegates, []);
+  assert.equal(normal.options.standaloneDelegates.length, 20);
+  const explicitNone = await choose([], ["", "", "", "none"]);
+  assert.deepEqual(explicitNone.options.standaloneDelegates, []);
   const denied = await choose([], ["cursor", "pi", "", "none", "yes"]);
   assert.equal(denied.options.piSafety, "deny", "generic yes is not the explicit accept response");
 });
 
-test("explicit selections are preserved and multiple clients are validated", async () => {
-  const { options, prompts } = await choose(["--client", "codex,cursor", "--workers", "opencode", "--standalone-delegates", "all"], ["none"]);
+test("explicit selections are preserved and multiple clients including Antigravity are validated", async () => {
+  const { options, prompts } = await choose(["--client", "codex,cursor,agy", "--workers", "opencode", "--standalone-delegates", "all"], ["none"]);
   assert.equal(prompts.length, 1);
-  assert.equal(options.client, "codex,cursor");
+  assert.equal(options.client, "codex,cursor,antigravity");
   assert.equal(options.standaloneDelegates.length, 20);
   assert.deepEqual(options.delegates, []);
-  for (const argv of [["--client", "cursor,bad"], ["--workers", "unknown"], ["--pi-safety", "bypass"], ["--pi-safety", "unsandboxed-worktree"]]) {
+  const agyOnly = parseArguments(["--client", "agy"]);
+  assert.equal(agyOnly.client, "antigravity");
+  assert.ok(agyOnly.antigravityConfigPath.endsWith(
+    process.platform === "win32" ? "\\.gemini\\config\\mcp_config.json" : "/.gemini/config/mcp_config.json",
+  ));
+  for (const argv of [["--client", "cursor,bad"], ["--antigravity-config", "mcp_config.json"], ["--workers", "unknown"], ["--pi-safety", "bypass"], ["--pi-safety", "unsandboxed-worktree"]]) {
     assert.throws(() => parseArguments(argv));
   }
   assert.equal(parseArguments(["--workers", "pi"]).piSafety, "deny");
