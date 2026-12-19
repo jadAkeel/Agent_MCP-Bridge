@@ -175,6 +175,9 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
 test('OpenCode submission returns before relay closure and later returns the opaque result', { timeout: 15000 }, async () => {
   const s = setup(), c = client(s);
   try {
+    assert.deepEqual((await c.request('initialize', {}).promise).result.capabilities.logging, {});
+    assert.deepEqual((await c.request('logging/setLevel', { level: 'info' }).promise).result, {});
+    const notices = () => c.messages.filter(m => m.method === 'notifications/message');
     const args = c.args('submit', { gated: true, earlyResult: true }, { implementer: 'opencode', relayArgs: ['--model', 'fixture/example'] });
     const ack = await c.tool('delegate_submit', args).promise;
     assert.equal(ack.result.isError, false, JSON.stringify(ack));
@@ -184,7 +187,12 @@ test('OpenCode submission returns before relay closure and later returns the opa
     assert.deepEqual(outcome(await c.tool('delegate_result', { runId: 'submit' }).promise),
       { runId: 'submit', adapterStatus: 'in_progress' });
     assert.ok((await c.request('ping', {}).promise).result);
+    assert.deepEqual(notices(), []);
     writeFileSync(join(args.outputDirectory, 'release'), '');
+    await until(() => notices().length > 0);
+    assert.deepEqual(notices().map(m => m.params), [
+      { logger: 'codex-background', level: 'info', data: { runId: 'submit', adapterStatus: 'completed' } }
+    ]);
     await until(() => existsSync(join(s.state, 'submit', 'outcome.json')));
     const terminal = outcome(await c.tool('delegate_result', { runId: 'submit' }).promise);
     assert.equal(terminal.adapterStatus, 'completed');

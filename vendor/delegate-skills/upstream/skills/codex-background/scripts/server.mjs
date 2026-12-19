@@ -109,6 +109,8 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     { name: 'delegate_result', description: 'Check a submitted run once on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Do not redispatch or poll.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
   );
   let transportOpen = true;
+  const levels = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
+  let minimumLevel = 'info';
   const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
 
   function prepare(args) {
@@ -245,7 +247,14 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     if (name === 'delegate_run') return toolResult(await launch(args));
     if (name === 'delegate_submit' && canSubmitOpenCode) {
       if (args?.implementer !== 'opencode') throw Error('Only the registered OpenCode relay supports submission');
-      launch(args);
+      // Independent of the submit request. Never send result text or paths.
+      void launch(args).then(({ runId, adapterStatus }) => {
+        const level = adapterStatus === 'completed' ? 'info' : 'warning';
+        if (levels.indexOf(level) >= levels.indexOf(minimumLevel)) {
+          send({ jsonrpc: '2.0', method: 'notifications/message',
+            params: { logger: 'codex-background', level, data: { runId, adapterStatus } } });
+        }
+      }).catch(() => {});
       return receipt(args.runId, 'submitted');
     }
     onlyKeys(args, ['runId']); validId(args.runId);
@@ -278,7 +287,12 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
     active.add(request.id);
     (async () => {
-      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId and check delegate_result once on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
+      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, logging: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId. Collect delegate_result on the codex-background terminal log event if supported, otherwise once at the join or on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
+      if (request.method === 'logging/setLevel') {
+        if (!levels.includes(request.params?.level)) throw Error('Invalid logging level');
+        minimumLevel = request.params.level;
+        return {};
+      }
       if (request.method === 'ping') return {};
       if (request.method === 'tools/list') return { tools };
       if (request.method === 'tools/call') {

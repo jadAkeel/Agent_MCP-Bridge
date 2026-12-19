@@ -1,3 +1,7 @@
+# Execution policy
+
+Use native command yielding for long independent work. Retain session IDs, continue disjoint tasks, collect results on completion or at dependency boundaries, and verify exit codes and outputs. Keep conflicting operations serial. Follow [background execution](../skills/references/background.md) for worker briefs.
+
 # Global Codex Instructions
 
 ## Default Engineering Rules

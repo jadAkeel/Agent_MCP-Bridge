@@ -65,8 +65,7 @@ by risk or a required gate, not by a desire to fill available slots.
 ## DAG handoff
 
 Classify the assignment using [coordination](../references/coordination.md) before
-choosing sequential or parallel execution. Project-linked subtasks require the project
-DAG even with one worker; truly standalone delegation needs only a brief/result record.
+choosing sequential or parallel execution. Use the project DAG when requested or required. Independent batches can use one brief and result per task.
 
 For project-linked work, record stable task IDs, predecessor edges, assigned worker/profile,
 read/write/forbidden paths, shared resources, acceptance checks and review state. Include

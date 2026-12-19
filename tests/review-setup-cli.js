@@ -739,6 +739,16 @@ try {
     assert.deepEqual(Object.fromEntries(await Promise.all(afterManifest.files.map(async entry => [entry.file, hash(await readFile(entry.file))]))), before);
     const file = path.join(packaged.hostHome, ".agents", "skills", "bridge-plan", "SKILL.md");
     const original = await readFile(file, "utf8");
+    // Simulate the last owned version, preserving the real install inventory.
+    const previous = "previous managed version\n";
+    await writeFile(file, previous);
+    const older = structuredClone(afterManifest);
+    older.packageVersion = "1.2.0";
+    older.files.find(item => item.file === file).sha256 = hash(previous);
+    await writeFile(manifestPath, JSON.stringify(older));
+    assert.equal(await apply(packaged), 0);
+    assert.equal(await readFile(file, "utf8"), original);
+    assert.match(original, /references\/background\.md/);
     await writeFile(file, original + "\nuser customization\n");
     const config = await readFile(packaged.configPath, "utf8");
     await assert.rejects(apply(packaged), /User-modified or unowned installation conflict/);

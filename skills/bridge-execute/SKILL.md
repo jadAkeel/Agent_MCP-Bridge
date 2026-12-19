@@ -27,8 +27,7 @@ review the shared foundation before branching; the orchestrator combines predece
 outputs, resolves conflicts and verifies the integrated result before the next DAG stage.
 Keep required independent review; workers' success reports alone never release a stage.
 
-1. Confirm the assignment classification: project-linked subtasks use the documented
-   project DAG even for one worker; truly standalone work uses its brief/result record.
+1. Use the documented DAG when requested or required. Otherwise coordinate independent work with briefs and run IDs.
    For DAG work, select ready tasks from that record; honor predecessor edges and claim
    tasks using the required tracker before dispatch. When Beads is required, the coordinator
    is its only writer and records the real job/run ID there. Keep each task open until

@@ -27,7 +27,7 @@ shared rules, optional personal skills and the DAG record.
 3. Load only the selected managed `bridge-delegate-*` guide (`bridge-delegate-opencode`, `bridge-delegate-codex` or `bridge-delegate-pi`) for the requested Bridge worker. Follow its real permissions, profile support, workspace ownership and cleanup rules.
 4. Follow the user's active engineering workflow for software changes. Reuse approved decisions and meaningful verification. Do not activate a disabled framework (such as Superpowers or EGM) or require an optional personal skill merely because it is installed.
 5. Build a concise brief for each Bridge worker with the goal, acceptance check, input revision, selected account profile, owned and forbidden paths, shared resources, required tools, commands and report format. A profile provides that CLI's own account and compatible user customizations. Do not silently change profiles, models, permissions or transports.
-6. Before Bridge dispatch, put project-linked subtasks in the existing project DAG, even for one worker; truly standalone tasks need no DAG. Start dependent work only from inspected and accepted predecessor results. Parallel jobs need independent file scopes and shared resources.
+6. Use a DAG when requested or required by project rules. Independent batches can use their existing briefs and run IDs. Start dependent work only from inspected and accepted predecessor results. Parallel jobs need independent file scopes and shared resources.
 
 ## Track every worker
 

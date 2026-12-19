@@ -5,7 +5,7 @@ The original skills come from
 [`3aa72d681a79e2a9d09bd9a316353003ae1cb4a7`](https://github.com/amElnagdy/delegate-skills/tree/3aa72d681a79e2a9d09bd9a316353003ae1cb4a7/skills).
 Files under `vendor/delegate-skills/upstream/skills/` preserve that revision with the
 MIT-licensed OpenCode submission (`delegate_submit` and `delegate_result`), OpenCode 2.x
-`--standalone`, and check-receipt extensions applied to `codex-background` and
+`--standalone`, completion logging and check-receipt extensions applied to `codex-background` and
 `opencode-delegate` (submission extension also documented in
 [adapters/codex-background-submit](../adapters/codex-background-submit/README.md)).
 The installer adds attribution and license files separately.
@@ -34,7 +34,9 @@ managed Bridge guides and is a separate option. Existing local modifications mus
 backed up and reviewed before replacing a personal installation. Installation does not
 itself start a provider job, configure accounts, bootstrap a service or authorize commits.
 
-Keep compatibility changes and local routing preferences out of the vendored originals.
+The two documented compatibility extensions are reproducible from the pinned upstream skills with the [reviewed patch](../adapters/codex-background-submit/opencode-submit.patch). Apply it once to a clean upstream staging directory and compare all files with the vendored tree. The public installation already includes these changes. Setup adds a link to a shared background brief at render time. The marketplace archive keeps nested entrypoints exact and includes the policy once in its root.
+
+Keep other compatibility changes and local routing preferences out of the vendored originals.
 If a new runtime needs a change, review an upstream update or maintain a distinctly named
 adapter with its own documented compatibility; do not silently patch the original skill.
 An upstream update must review the new revision, compare the complete file inventory and

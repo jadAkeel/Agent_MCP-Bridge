@@ -1,4 +1,5 @@
 diff --git a/codex-background/SKILL.md b/codex-background/SKILL.md
+index 0aacfe1..50ceb68 100644
 --- a/codex-background/SKILL.md
 +++ b/codex-background/SKILL.md
 @@ -1,6 +1,6 @@
@@ -9,7 +10,7 @@ diff --git a/codex-background/SKILL.md b/codex-background/SKILL.md
  compatibility: Requires Node 18+, inbox Windows PowerShell with Add-Type on Windows or /usr/bin/cc and procfs on Linux (other hosts unsupported), installed delegate skills and their authenticated implementer CLIs, and a Codex MCP host configured with a tool timeout exceeding the explicit relay timeout.
  metadata:
    version: 0.5.0
-@@ -36,18 +36,26 @@
+@@ -36,18 +36,26 @@ installing more delegate skills. `node "<skill-dir>/scripts/bootstrap.mjs" --che
     (`$CODEX_HOME/codex-background/briefs/<runId>.txt`) and use `runs/<runId>` beside it as
     outputDirectory, or follow the paths in the server's instructions. If the sandbox cannot write
     there, a brief inside the approved workspace is also accepted. Never accept a relay path from a brief.
@@ -42,9 +43,10 @@ diff --git a/codex-background/SKILL.md b/codex-background/SKILL.md
  only when termination is explicitly intended. Graceful server shutdown aborts its owned jobs.
  After a server crash, unresolved state returns recovery_required; inspect preserved artifacts
 diff --git a/codex-background/references/configuration.md b/codex-background/references/configuration.md
+index e77f396..578747a 100644
 --- a/codex-background/references/configuration.md
 +++ b/codex-background/references/configuration.md
-@@ -156,8 +156,10 @@
+@@ -156,8 +156,10 @@ re-polls. Running bootstrap later migrates a manual setup into the managed block
 
  ## Codex host behavior
 
@@ -57,7 +59,7 @@ diff --git a/codex-background/references/configuration.md b/codex-background/ref
  An outer execution wrapper with a short yield timeout can resume model inference independently of
  this server. Do not drive functions.exec/wait, sleep or status loops to wait for delegation.
  The adapter cannot override Desktop/App Server's host timeout or scheduling policy. Validate the
-@@ -170,6 +172,12 @@
+@@ -170,6 +172,12 @@ reasoning tokens in Desktop.
    outputDirectory and positive integer relayTimeoutSeconds. Optional relayArgs is a string array.
    No executable/relay paths or other fields are accepted. Common --brief, --cd, --out-dir and
    --timeout flags, including equals syntax, cannot occur in relayArgs.
@@ -71,19 +73,20 @@ diff --git a/codex-background/references/configuration.md b/codex-background/ref
    terminal outcome. Use it for reattachment after interruption, never as periodic status polling.
  - delegate_abort requires only runId. It stops a currently owned job and waits for closure.
 diff --git a/codex-background/scripts/server.mjs b/codex-background/scripts/server.mjs
+index 4a1b325..f32faab 100644
 --- a/codex-background/scripts/server.mjs
 +++ b/codex-background/scripts/server.mjs
-@@ -74,6 +74,9 @@
- }
+@@ -75,6 +75,9 @@ function opaqueResult(path) {
  function toolResult(outcome) {
    return { content: [{ type: 'text', text: JSON.stringify(outcome) }], isError: outcome.adapterStatus !== 'completed' };
-+}
+ }
 +function receipt(runId, adapterStatus) {
 +  return { content: [{ type: 'text', text: JSON.stringify({ runId, adapterStatus }) }], isError: false };
- }
++}
 
  export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, input = process.stdin, output = process.stdout } = {}) {
-@@ -100,6 +103,11 @@
+   const registry = readRegistry(registryFile);
+@@ -100,7 +103,14 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
      { name: 'delegate_wait', description: 'Reattach after an interrupted wait; never redispatch. Wait for a live owned job, recover a persisted terminal outcome, or report recovery_required for unresolved state.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
      { name: 'delegate_abort', description: 'Explicitly terminate only a live job owned by this server. Cancelling a wait alone does not abort delegation. Never kill an old PID after restart.', inputSchema: idSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
    ];
@@ -93,9 +96,12 @@ diff --git a/codex-background/scripts/server.mjs b/codex-background/scripts/serv
 +    { name: 'delegate_result', description: 'Check a submitted run once on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Do not redispatch or poll.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
 +  );
    let transportOpen = true;
++  const levels = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
++  let minimumLevel = 'info';
    const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
 
-@@ -227,6 +235,7 @@
+   function prepare(args) {
+@@ -227,6 +237,7 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
        } catch { if (!job.stopReason) job.errors.push('Ownership supervisor exited without a terminal outcome'); }
        const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors };
        try { persist(join(spec.runDirectory, 'outcome.json'), outcome); } catch (error) { outcome.adapterStatus = 'failed'; outcome.errors.push(error.message); }
@@ -103,13 +109,20 @@ diff --git a/codex-background/scripts/server.mjs b/codex-background/scripts/serv
        resolveDone(outcome);
      }));
      return job.done;
-@@ -234,10 +243,18 @@
+@@ -234,10 +245,25 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
 
    async function callTool(name, args) {
      if (name === 'delegate_run') return toolResult(await launch(args));
 +    if (name === 'delegate_submit' && canSubmitOpenCode) {
 +      if (args?.implementer !== 'opencode') throw Error('Only the registered OpenCode relay supports submission');
-+      launch(args);
++      // Independent of the submit request. Never send result text or paths.
++      void launch(args).then(({ runId, adapterStatus }) => {
++        const level = adapterStatus === 'completed' ? 'info' : 'warning';
++        if (levels.indexOf(level) >= levels.indexOf(minimumLevel)) {
++          send({ jsonrpc: '2.0', method: 'notifications/message',
++            params: { logger: 'codex-background', level, data: { runId, adapterStatus } } });
++        }
++      }).catch(() => {});
 +      return receipt(args.runId, 'submitted');
 +    }
      onlyKeys(args, ['runId']); validId(args.runId);
@@ -124,19 +137,25 @@ diff --git a/codex-background/scripts/server.mjs b/codex-background/scripts/serv
        const runDirectory = join(registry.stateDirectory, args.runId);
        if (existsSync(join(runDirectory, 'outcome.json'))) return toolResult(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
        if (!existsSync(runDirectory)) throw Error('Unknown runId');
-@@ -261,7 +278,7 @@
+@@ -261,7 +287,12 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
      if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
      active.add(request.id);
      (async () => {
 -      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. Delegate through a registered relay with one pending delegate_run call. No sleep/status/log polling or intermediate progress. An interrupted wait can reattach by runId; only delegate_abort stops a job. Keep the outer host call pending, review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
-+      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId and check delegate_result once on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
++      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, logging: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId. Collect delegate_result on the codex-background terminal log event if supported, otherwise once at the join or on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
++      if (request.method === 'logging/setLevel') {
++        if (!levels.includes(request.params?.level)) throw Error('Invalid logging level');
++        minimumLevel = request.params.level;
++        return {};
++      }
        if (request.method === 'ping') return {};
        if (request.method === 'tools/list') return { tools };
        if (request.method === 'tools/call') {
 diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts/server.test.mjs
+index 08b4a89..91185d2 100644
 --- a/codex-background/scripts/server.test.mjs
 +++ b/codex-background/scripts/server.test.mjs
-@@ -27,6 +27,11 @@
+@@ -27,6 +27,11 @@ function result(code = 0) {
  if (spec.mode === 'usage') process.exit(2);
  if (spec.mode === 'missing') process.exit(0);
  if (spec.earlyResult) writeFileSync(join(out, 'result.json'), 'early opaque report');
@@ -148,7 +167,7 @@ diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts
  if (spec.mode === 'orphan') {
    const ready = join(out, 'child-ready');
    const program = "require('node:fs').writeFileSync(process.argv[1],'ready');" + (spec.childLifetime ? 'setTimeout(()=>{},' + spec.childLifetime + ')' : "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)");
-@@ -149,7 +154,7 @@
+@@ -149,7 +154,7 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
    try {
      await c.request('initialize', { protocolVersion: '2024-11-05' }).promise;
      const listed = await c.request('tools/list', {}).promise;
@@ -157,13 +176,16 @@ diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts
      const started = Date.now();
      const native = ['--session', 'Opaque:Resume/ID', '--effort', 'high', '--fixture-values', '', 'space value', 'quote"value', 'trailing\\', 'slash\\"quote'];
      const call = c.run('long', { delayMs: 65000 }, { relayArgs: native });
-@@ -167,6 +172,29 @@
+@@ -167,6 +172,37 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
      t.diagnostic(JSON.stringify({ elapsedMs, mcpToolInvocations: 1, intermediateMessages: 0, completionResponses: 1 }));
    } finally { await clean(s, c); }
  });
 +test('OpenCode submission returns before relay closure and later returns the opaque result', { timeout: 15000 }, async () => {
 +  const s = setup(), c = client(s);
 +  try {
++    assert.deepEqual((await c.request('initialize', {}).promise).result.capabilities.logging, {});
++    assert.deepEqual((await c.request('logging/setLevel', { level: 'info' }).promise).result, {});
++    const notices = () => c.messages.filter(m => m.method === 'notifications/message');
 +    const args = c.args('submit', { gated: true, earlyResult: true }, { implementer: 'opencode', relayArgs: ['--model', 'fixture/example'] });
 +    const ack = await c.tool('delegate_submit', args).promise;
 +    assert.equal(ack.result.isError, false, JSON.stringify(ack));
@@ -173,7 +195,12 @@ diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts
 +    assert.deepEqual(outcome(await c.tool('delegate_result', { runId: 'submit' }).promise),
 +      { runId: 'submit', adapterStatus: 'in_progress' });
 +    assert.ok((await c.request('ping', {}).promise).result);
++    assert.deepEqual(notices(), []);
 +    writeFileSync(join(args.outputDirectory, 'release'), '');
++    await until(() => notices().length > 0);
++    assert.deepEqual(notices().map(m => m.params), [
++      { logger: 'codex-background', level: 'info', data: { runId: 'submit', adapterStatus: 'completed' } }
++    ]);
 +    await until(() => existsSync(join(s.state, 'submit', 'outcome.json')));
 +    const terminal = outcome(await c.tool('delegate_result', { runId: 'submit' }).promise);
 +    assert.equal(terminal.adapterStatus, 'completed');
@@ -188,9 +215,10 @@ diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts
    const s = setup(), c = client(s);
    try {
 diff --git a/opencode-delegate/SKILL.md b/opencode-delegate/SKILL.md
+index 3273fcb..d454fda 100644
 --- a/opencode-delegate/SKILL.md
 +++ b/opencode-delegate/SKILL.md
-@@ -75,12 +75,13 @@
+@@ -75,12 +75,13 @@ commit (you will). Keep one task per brief. Full guidance and a template:
  ### 2. Dispatch
 
  For **Codex orchestration of background work**, install and configure the separate
@@ -210,7 +238,15 @@ diff --git a/opencode-delegate/SKILL.md b/opencode-delegate/SKILL.md
 
  Send the brief to OpenCode with the bundled helper. It wraps `opencode run`, captures the run, and
  writes a structured `result.json` — so your only job is "run a command, read a file." (`<skill-dir>`
-@@ -105,8 +106,11 @@
+@@ -93,6 +94,7 @@ substitute the directory above it.)
+ node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --model <provider/model> --cd /path/to/repo
+ # --model (or a --lane that sets model) is required on a fresh run
+ # fleet lane from delegate-setup:           add --lane <name>  (dials apply; flags still win)
++# private OpenCode 2.x server for this run: add --standalone
+ # read-only (review/diagnosis, no edits):   add --read-only   (uses the plan agent)
+ # continue the previous OpenCode session:   add --resume-last  (delta brief only; keeps the model)
+ # hard time limit (watchdog):               add --timeout 2h  (default: off; implementation runs routinely need 1-2h)
+@@ -105,8 +107,11 @@ repo under review stays clean. It **never commits** — see step 5. Mechanics, f
 
  ### 3. Wait for completion
 
@@ -224,3 +260,190 @@ diff --git a/opencode-delegate/SKILL.md b/opencode-delegate/SKILL.md
 
  The helper blocks until OpenCode finishes, so back it with whatever your orchestrator offers and resume
  when it returns:
+@@ -125,15 +130,20 @@ the `finalMessage` field in `result.json` (also printed in full on stdout betwee
+
+ ### 4. Review — do not trust the self-report
+
+-OpenCode's `result.json` includes its own final message and any gate claims. **Re-verify, don't accept:**
++OpenCode's `result.json` includes its own final message and any gate claims. **Verify evidence, not claims:**
+
+-- **Re-run the project's gates yourself** (the test/lint/build commands from step 1). Never take
+-  "gates passed" on faith.
++- **Inspect check receipts.** Reuse actual results only when the checked revision/file state,
++  commands, relevant dependencies, configuration, generated inputs, fixtures and environment still
++  match the candidate. Run missing,
++  unverifiable or affected checks, required independent coordinator checks, and checks for uncovered
++  integration risks. A "gates passed" summary alone is insufficient; unchanged valid evidence does
++  not require a duplicate run. The orchestrator owns final acceptance.
+ - **Read the diff** against the brief: did OpenCode do what was asked, nothing more (scope creep) and
+   nothing less? `touchedFiles` in the result is your starting point.
+ - **Run the relevant guard skills** on the diff if you have them installed (clean-code-guard,
+   test-guard, etc. from `guard-skills`) — this skill produces the work; those skills judge it.
+-- For schema/migration changes, round-trip them; for removals, grep for dangling references.
++- Require applicable migration round-trip and removal/reference-check evidence; run those checks
++  when evidence is missing, invalidated, or independent execution is required.
+
+ Full checklist: [references/review-and-land.md](references/review-and-land.md).
+
+diff --git a/opencode-delegate/references/multi-task-queues.md b/opencode-delegate/references/multi-task-queues.md
+index ae3205e..999eda7 100644
+--- a/opencode-delegate/references/multi-task-queues.md
++++ b/opencode-delegate/references/multi-task-queues.md
+@@ -49,10 +49,13 @@ accurate.
+ Per-task review proves each step in isolation; it doesn't prove the steps cohere. After the last task,
+ verify the whole:
+
+-- Run the full test/build once more on the final tree — not just the last task's slice.
+-- Do a repo-wide check for the thing the queue was about (e.g. after a removal, grep the entire tree
++- Verify the required integration/test/build coverage on the combined final tree. Reuse receipts
++  that cover that exact candidate and matching inputs; otherwise run the missing or affected gates.
++  Per-task results alone do not establish combined coverage, and required independent runs still apply.
++- Verify a repo-wide check for the thing the queue was about (e.g. after a removal, grep the entire tree
+   for any surviving reference; after a rename, confirm no stragglers).
+-- For schema work, replay all the new migrations from a clean state and check for drift.
++- For schema work, verify evidence of replaying all new migrations from a clean state and checking
++  for drift. Reuse or execute these checks under the [review rules](review-and-land.md#verify-check-evidence-and-run-the-missing-checks).
+ - Then push and open or update the PR, with a description that reflects what actually shipped.
+
+ ## When to stop and ask
+diff --git a/opencode-delegate/references/review-and-land.md b/opencode-delegate/references/review-and-land.md
+index e09f9c8..56ee4ec 100644
+--- a/opencode-delegate/references/review-and-land.md
++++ b/opencode-delegate/references/review-and-land.md
+@@ -7,7 +7,7 @@ green gate can't see.**
+
+ ## Check the tests before trusting the gates
+
+-If the diff touches existing tests, review those edits *first* — before the gate re-run means anything.
++If the diff touches existing tests, review those edits *first* — before accepting their check evidence.
+ A weakened assertion, an added skip, or a deleted test makes the gate measure less than it did before
+ the run; green is only meaningful if the yardstick wasn't shortened.
+
+@@ -18,14 +18,26 @@ the run; green is only meaningful if the yardstick wasn't shortened.
+ - **Loosened assertions** (exact match relaxed to contains/truthy, error-type checks broadened, tolerance
+   widened): same treatment.
+
+-## Re-run the gates yourself
++## Verify check evidence and run the missing checks
+
+-`result.json` carries OpenCode's own claim that the gates passed. Treat that as a claim, not evidence —
+-re-run the project's actual test/lint/build commands in the working tree and read the output. And keep
+-the result in proportion: **passing is necessary, not sufficient.** An implementer can *game* a gate,
+-not just misreport it — that is what the test check above and the sweep below exist to catch.
++`result.json` can contain both a summary claim and references to actual check output. A summary such
++as "gates passed" is not evidence. Inspect the recorded command and arguments, checked revision or
++file state, relevant dependencies, configuration, generated inputs, fixtures and environment, run time,
++exit status, and actual output. An
++existing task/run record can establish input identity; a full-tree hash is not required for every check.
+
+-For changes with their own verification shape, go further:
++Reuse a valid receipt when those inputs still match the candidate. Run a check when its evidence is
++missing or unverifiable, relevant inputs changed afterward, user/repository/bridge rules require
++independent coordinator execution, or an uncovered risk needs verification. Prefer focused regression
++checks during rework; run broader gates when required or justified by the changed scope. Do not
++repeat an unchanged suite merely because both worker and coordinator review the result.
++
++After combining tasks or branches, establish evidence for the combined final candidate before
++accepting it; receipts for isolated components alone do not prove integration. The orchestrator
++retains diff review, test-integrity review, and the acceptance decision. **Passing is necessary, not
++sufficient:** weakened tests or hardcoded success can still produce green results.
++
++Require the following evidence when applicable, using the same reuse and rerun rules:
+
+ - **Migrations / schema:** round-trip them (apply, reverse, re-apply on a scratch target) and check for
+   drift, rather than trusting that "the migration is reversible."
+@@ -108,8 +120,9 @@ drop the now-unused import." | node "<skill-dir>/scripts/relay.mjs" --resume-las
+ (`<skill-dir>` is this skill's install directory — see [dispatch-and-poll.md](dispatch-and-poll.md).)
+
+ `--resume-last` keeps OpenCode's session context from the first run (and its model), so a short delta is
+-enough. Then review again — rework gets the same gate-rerun, test check, diff-read, and sweep as the
+-original, no shortcuts. Repeat until it's right, then commit.
++enough. Then review again: inspect changed tests, read the diff, perform the sweep, and apply the
++check-evidence rules above. Re-run affected and independently required checks; retain still-applicable
++results for unchanged inputs. Accept rework only after its findings and required verification are resolved.
+
+ ## Surface, don't absorb
+
+diff --git a/opencode-delegate/references/writing-the-brief.md b/opencode-delegate/references/writing-the-brief.md
+index d1ae519..604bc26 100644
+--- a/opencode-delegate/references/writing-the-brief.md
++++ b/opencode-delegate/references/writing-the-brief.md
+@@ -56,7 +56,9 @@ work uncommitted in the working tree.
+ End with a report in this exact shape:
+   1. What changed and why
+   2. Files touched
+-  3. Gate outcomes (paste the test/lint counts)
++  3. Check receipts: run time, exact commands, checked revision/file state, relevant dependency/config/
++     generated-input/fixture/environment identity, exit status, observed results (including failures/
++     skips), and actual output paths
+   4. Anything you deviated on, left open, or want a decision on
+ </structured_output_contract>
+ ```
+@@ -79,6 +81,11 @@ a task purely through tool calls and stops without a closing summary, `finalMess
+ not a relay defect, just nothing said. The `<structured_output_contract>` block is what guarantees a
+ report you can read: it tells OpenCode to end with a written summary, so the result file carries one.
+
++Keep receipts concise and reference retained output instead of copying whole logs. Redact secrets;
++identify relevant inputs without dumping credentials or configuration contents. A count or "passed"
++claim without verifiable output is not a reusable receipt. Worker checks do not waive an explicitly
++required independent coordinator run.
++
+ ## Discover the real gates — don't hardcode
+
+ `<verification_loop>` is only useful if it names the project's *actual* commands. Read the repo's
+@@ -133,7 +140,8 @@ changes in the working tree for review.
+ </action_safety>
+
+ <structured_output_contract>
+-Report: (1) the root cause and your fix, (2) files touched, (3) pytest + ruff outcomes with counts,
++Report: (1) the root cause and your fix, (2) files touched, (3) pytest + ruff receipts with exact commands,
++run time, checked file state and relevant input identity, exit status, results/counts and output paths,
+ (4) anything you left open or want decided.
+ </structured_output_contract>
+ ```
+diff --git a/opencode-delegate/scripts/relay.mjs b/opencode-delegate/scripts/relay.mjs
+index 9189387..acb531b 100644
+--- a/opencode-delegate/scripts/relay.mjs
++++ b/opencode-delegate/scripts/relay.mjs
+@@ -45,6 +45,7 @@
+  *                           run may then hang if the agent is set to ask for a permission).
+  *   --resume-last           Continue the most recent OpenCode session; send only the delta brief.
+  *   --session <id>          Continue a specific session id (ses_...); send only the delta brief.
++ *   --standalone            Use a private OpenCode 2.x server for this run.
+  *   --pure                  Run OpenCode without external plugins (cleaner event stream).
+  *                           1.x only; rejected on 2.x, which dropped the flag.
+  *   --timeout <dur>         Relay-side watchdog (default: off). Durations use h/m/s
+@@ -208,6 +209,7 @@ function parseArgs(argv) {
+     auto: true,
+     resumeLast: false,
+     session: null,
++    standalone: false,
+     pure: false,
+     timeout: null,
+     outDir: null,
+@@ -237,6 +239,7 @@ function parseArgs(argv) {
+       case "--no-auto": opts.auto = false; break;
+       case "--resume-last": opts.resumeLast = true; break;
+       case "--session": opts.session = next(); break;
++      case "--standalone": opts.standalone = true; break;
+       case "--pure": opts.pure = true; break;
+       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
+       case "--out-dir": opts.outDir = resolve(next()); break;
+@@ -400,6 +403,7 @@ function timestamp() {
+
+ function buildArgv(opts, version) {
+   const argv = ["run", "--format", "json"];
++  if (opts.standalone) argv.push("--standalone");
+   if (opts.pure) argv.push("--pure");
+   // Resume continues an existing session; --session pins a specific id, otherwise
+   // --continue picks up the most recent one. OpenCode selects the agent for each
+@@ -739,6 +743,9 @@ function main() {
+   if (opts.variant && !opts.model && opencodeJoinsVariant(probe.version)) {
+     fail("--variant needs --model on opencode 2.x: the variant joins the model value as provider/model#variant");
+   }
++  if (opts.standalone && !opencodeJoinsVariant(probe.version)) {
++    fail("--standalone requires OpenCode 2.x");
++  }
+   // 2.x dropped --pure from `opencode run` (same version gate as the variant dial).
+   if (opts.pure && opencodeJoinsVariant(probe.version)) {
+     fail("--pure is not supported on opencode 2.x: `opencode run` dropped the flag and has no replacement; drop --pure");

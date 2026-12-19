@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -351,6 +352,34 @@ test("real MCP calls still reject unknown nested scope and echoed receipt fields
     assert.match(textOf(response), /errorType: invalid_tool_arguments/);
     assert.match(textOf(response), /suggestedFix:.*tools\/list.*retry/);
   }
+});
+
+test("an unavailable agent produces a durable failure that signals once and remains retrievable by the same key", async () => {
+  const notices = [];
+  const ready = Promise.withResolvers();
+  client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+    if (params.logger !== "bridge.queue") return;
+    notices.push(params.data);
+    ready.resolve(params.data);
+  });
+  await client.setLoggingLevel("info");
+  const submit = () => client.callTool({ name: "enqueue_opencode_job",
+    arguments: { ...readJob, dryRun: true, idempotencyKey: "signal-once" } });
+  const first = textOf(await submit());
+  const jobId = /^Job ID: (.+)$/m.exec(first)?.[1];
+  assert.ok(jobId, first);
+  let timer;
+  try {
+    const terminal = await Promise.race([ready.promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error("No terminal event for " + jobId)), 15000);
+    })]);
+    const result = textOf(await client.callTool({ name: "get_opencode_job", arguments: { jobId, cwd: scratch } }));
+    assert.deepEqual(terminal, { jobId, status: "failed", retryPending: false }, result);
+    assert.match(result, /agent_routing_error/);
+    const repeated = textOf(await submit());
+    assert.ok(repeated.includes(jobId) && repeated.includes("Deduplicated: yes"), repeated);
+    assert.deepEqual(notices, [terminal]);
+  } finally { clearTimeout(timer); }
 });
 
 let failed = 0;

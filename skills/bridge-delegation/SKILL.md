@@ -29,9 +29,7 @@ workflow and disabled-framework choices. Personal skill paths and accounts are n
 installed or changed by this guide.
 
 Use these guides only while assessing or carrying out delegation and its review,
-not as a mandatory workflow for ordinary direct edits. Before dispatch, project-linked
-subtasks require the project DAG even for one worker; a truly standalone deliverable
-uses a brief/result record without a DAG. Both require scoped work and result review.
+not as a mandatory workflow for ordinary direct edits. Use the project DAG when requested or required. Independent jobs can use briefs and run IDs. Both require scoped work and result review.
 
 ## 1. Establish the available route
 

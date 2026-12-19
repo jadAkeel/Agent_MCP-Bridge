@@ -1,3 +1,4 @@
+import { BACKGROUND_GUIDANCE } from "../bin/skill-package.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
@@ -68,7 +69,15 @@ test("independent selection preserves original files, helpers, links and license
     const prefix = `vendor/delegate-skills/upstream/skills/${name}/`;
     const originals = [...sources].filter(([file]) => file.startsWith(prefix));
     assert.ok(originals.length >= 6);
-    for (const [file, content] of originals) assert.equal(rendered.get(`${name}/${file.slice(prefix.length)}`), content, "original scripts/references must not be rewritten");
+    for (const [file, content] of originals) {
+      const relative = file.slice(prefix.length);
+      const suffix = relative === "SKILL.md" && name !== "delegate-setup" ? BACKGROUND_GUIDANCE : "";
+      assert.equal(rendered.get(name + "/" + relative), content + suffix, "preserve every original byte and add only the documented link");
+    }
+    if (name !== "delegate-setup") {
+      assert.match(rendered.get(name + "/SKILL.md"), /references\/background\.md/);
+      assert.equal(rendered.get(name + "/references/background.md"), sources.get("skills/references/background.md"));
+    }
     assert.match(rendered.get(`${name}/LICENSE`), /Copyright \(c\) 2026 Ahmed Mohammed/);
     assert.match(rendered.get(`${name}/NOTICE.md`), /independently of Agent MCP Bridge/);
   }
