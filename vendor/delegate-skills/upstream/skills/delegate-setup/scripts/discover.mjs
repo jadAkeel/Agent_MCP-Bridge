@@ -129,6 +129,17 @@ function resolveLaunch(impl) {
     }
     return null;
   }
+  if (impl.key === "mcode" && process.env.MCODE_CLI) {
+    const configured = process.env.MCODE_CLI;
+    if (process.platform === "win32" && !isAbsolute(configured)) return null;
+    const command = /[\\/]/.test(configured) ? resolve(configured) : resolveBinary(configured);
+    try {
+      if (command && statSync(command).isFile()) return { path: command, command, prefixArgs: [] };
+    } catch {
+      // report it missing below
+    }
+    return null;
+  }
   if (process.platform === "win32" && impl.key === "commandcode") {
     const command = resolveBinary("cmdc");
     return command ? { path: command, command, prefixArgs: [] } : null;
@@ -279,6 +290,19 @@ function failedModels() {
 }
 
 function parseModelLines(raw, format) {
+  if (format === "trae") {
+    // `traecli debug models` prints a JSON document ({"models":[{"slug":...}]}),
+    // not line-oriented text, so it is parsed whole instead of split into lines.
+    try {
+      const parsed = JSON.parse(raw);
+      const slugs = (parsed.models || [])
+        .map((model) => model && model.slug)
+        .filter((slug) => typeof slug === "string" && slug);
+      return modelResult(slugs);
+    } catch {
+      return failedModels();
+    }
+  }
   const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   let identifiers;
   if (format === "cursor") {

@@ -50,7 +50,7 @@ An option the worker's relay lacks is refused before anything starts. Nothing is
 | Worker | provider | model | effort | read-only | continue by ID |
 | --- | --- | --- | --- | --- | --- |
 | opencode | prefix of `provider/model` | required on a fresh run | yes (variant) | yes | yes |
-| agy | no | yes | low, medium, high | yes (its sandbox) | yes |
+| agy | no | yes | low, medium, high | partial: terminal only, edits are detected afterwards | yes |
 | codex | no | yes | yes | yes | yes |
 | claude | no | yes | yes | yes | yes |
 | kimi | no | yes | no | no | yes |
@@ -94,7 +94,9 @@ The worker's raw `result.json` is kept unchanged.
   Bridge jobs, relays started directly and your own editor are not covered.
 - A run ID starts at most one worker, even after a failure or restart.
 - Workers and their descendants are stopped on cancel, timeout or host exit. No service, watcher or retry loop remains.
-- A worker's permissions are its CLI's own. Read-only on Antigravity and Claude Code is enforced by those CLIs, not here.
+- A worker's permissions are its CLI's own. Antigravity's read-only run can still edit files, so it counts as a writer;
+  `summary.readOnlyViolation` reports changes seen in Git. An Antigravity write run asks for its Auto mode, which
+  approves edits in the workspace and sandboxed commands for that run only.
 
 ## When something is wrong
 

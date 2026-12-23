@@ -48,7 +48,15 @@ async function builderWorktree(edits) {
   worktrees += 1;
   const dir = path.join(root, `wt-${worktrees}`);
   // Like a bridge writer worktree: its own branch, so cleanup can verify and remove it.
-  await git(["worktree", "add", "-q", "-b", `agent/builder/wt-${worktrees}`, dir, "HEAD"]);
+  const add = (flag) => git(["worktree", "add", "-q", flag, `agent/builder/wt-${worktrees}`, dir, "HEAD"]);
+  // An earlier case may still be removing its worktree in the background. Git for Windows then fails to read
+  // that worktree's metadata. Retry only this error; -B because git creates the branch before it fails.
+  for (let attempt = 0; ; attempt += 1) {
+    try { await add(attempt ? "-B" : "-b"); break; } catch (error) {
+      if (attempt === 5 || !/failed to read .*worktrees.*commondir/.test(String(error?.message))) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
   worktreeBaseCommits.set(dir, (await git(["rev-parse", "HEAD"], dir)).trim());
   for (const [relative, content] of Object.entries(edits)) {
     await mkdir(path.dirname(path.join(dir, ...relative.split("/"))), { recursive: true });

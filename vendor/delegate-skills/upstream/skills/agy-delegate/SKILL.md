@@ -39,8 +39,9 @@ Code; treat other orchestrators as designed-for, not yet proven.
 3. You are in (or will point `--cd` at) the target git repository.
 
 These checks do not prove that a headless write will be approved. In `--print` mode, Antigravity
-cannot prompt for a write permission and may auto-deny it. The relay detects that denial instead of
-reporting completion.
+cannot prompt for a write or MCP permission and may auto-deny it. The relay detects that denial
+(from stderr or `agy.log`) instead of reporting completion, and records the agent mode agy actually
+ran in (`agentMode` in `result.json`) plus `deniedTool` when it can name the tool.
 
 ## Choose the implementer model
 
@@ -62,14 +63,6 @@ Antigravity it will **not** commit (you will). Keep one task per brief. Full gui
 
 ### 2. Dispatch
 
-For **Codex orchestration of background work**, install and configure the separate
-**codex-background** support utility first. If its MCP tools or registry are missing, stop and
-report the setup requirement; do not silently fall back to model-driven polling. Then invoke its
-registered `delegate_run` MCP tool once in place of the shell example below.
-Follow that skill for structured common arguments, unchanged provider flags and reattachment by
-runId. Keep the request pending until completion, then continue this skill's review and landing
-steps. Other orchestrators keep the shell workflow below.
-
 Send the brief to Antigravity with the bundled helper. It wraps `agy --print`, captures the run, and
 writes a structured `result.json` - so your only job is "run a command, read a file." (`<skill-dir>`
 below is this skill's installed directory - the folder containing this `SKILL.md`.)
@@ -78,20 +71,18 @@ below is this skill's installed directory - the folder containing this `SKILL.md
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
 # choose a model label:                 add --model "<label from agy models>"
 # reasoning effort (low, medium, high): add --effort high
-# read-only (sandbox — no edits):       add --read-only
+# review (terminal sandbox and Git tripwire):       add --read-only
 # enable Antigravity terminal sandbox:  add --sandbox
 # resume the most recent conversation:  add --resume-last  (delta brief only)
 # see all options:                      node .../relay.mjs --help
 ```
 
 The helper starts a fresh Antigravity project by default and passes `--add-dir <repo>` (the `--cd`
-path, absolute) so `agy` has an explicit workspace. It does **not** pass `--dangerously-skip-permissions` by default.
+path, absolute) so `agy` has an explicit workspace. A write run asks for agy's Auto agent mode for that
+session only (`--settings '{"agentMode":"auto"}'`); it does **not** pass `--dangerously-skip-permissions` by default.
 Mechanics, flags, and the `result.json` shape: [references/dispatch-and-poll.md](references/dispatch-and-poll.md).
 
 ### 3. Wait for completion
-
-Codex using codex-background keeps the original MCP request pending: no model-driven sleep,
-status or log polling. Use `delegate_wait` only to reattach after an interrupted request.
 
 The helper blocks until Antigravity finishes, so back it with whatever your orchestrator offers and
 resume when it returns:
@@ -127,15 +118,29 @@ diff holds:
 
 ## Permission model
 
-Antigravity owns its own permission policy. The relay does not bypass it by default. Use
-`--dangerously-skip-permissions` only when the human explicitly accepts that Antigravity may
-auto-approve tool permission requests. `--read-only` composes `--sandbox` with
-`--dangerously-skip-permissions`: the sandbox is the enforcement — writes inside the workspace
-are overlaid and discarded, and paths outside it fail with EPERM — while the auto-approve only
-lets tools run inside it. As a user-facing flag it stays mutually exclusive with
+Antigravity owns its own permission policy. The relay does not bypass it by default. A headless write
+run can only edit in agy's **Auto** agent mode: in the default mode every edit and shell command needs a
+prompt, which `--print` soft-denies, ending the turn with no edits. agy picks Auto only when no
+`agentMode` is saved, so a Default chosen in `/config` would silently block edits; the relay therefore
+requests Auto per session with `--settings '{"agentMode":"auto"}'` (merged, never saved). agy's own
+`--mode auto` is not used (print mode checks it before sign-in and falls back to the default mode), nor
+`--mode accept-edits` (it soft-denies the first shell command, even `ls`). Auto availability stays agy's
+call (rollout, account type, platform), and `toolPermission: strict` still makes every tool ask; a
+denial then reports `agentMode` / `toolPermission` in `result.json` naming the cause.
+
+**Auto covers workspace file edits and sandboxed shell, not MCP tools.** Unconfigured MCP calls
+default to Ask; `--print` cannot prompt, so the first `McpTool` is soft-denied (often only in
+`agy.log`, with empty stderr). The relay then reports `status: "failed"` with `deniedTool` and an
+`error` that names `mcp(server/tool)` allow-rules. It does not pass `mcp(*)` or
+`toolPermission: always-proceed` on its own. Use `--dangerously-skip-permissions` only when the human
+explicitly accepts that Antigravity may auto-approve tool permission requests, including MCP.
+`--read-only` composes `--sandbox` with
+`--dangerously-skip-permissions`. The terminal sandbox applies to shell commands. Antigravity's Edit tool can
+modify the working tree, and the relay checks for Git-visible changes after the run.
+Use a disposable working tree when changes must be contained. As a user-facing flag it stays mutually exclusive with
 `--dangerously-skip-permissions`, which alone (without the sandbox) is full access. Use
 `--sandbox` on its own when you want the terminal sandbox enabled for a write run.
-If headless `--print` auto-denies a write, the relay reports `status: "failed"` and exits non-zero.
+If headless `--print` auto-denies a write or MCP tool, the relay reports `status: "failed"` and exits non-zero.
 The relay fingerprints the working tree before and after a `--read-only` run to report
 `readOnlyViolation` in `result.json`. Settings allow-rules do apply to headless `--print` runs, but
 their matching rules and config location vary by `agy` version and platform, so treat a denial as

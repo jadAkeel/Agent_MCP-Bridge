@@ -23,7 +23,7 @@
  *
  * Autonomy: a fresh run defaults to write-capable with `--force` (Cursor runs
  * commands without approval unless your Cursor config denies them). Pass
- * `--read-only` to run in Cursor's plan mode (read-only/planning, no edits)
+ * `--read-only` to run in Cursor's ask mode (read-only Q&A, no edits)
  * instead. The relay always passes `--trust` so a headless run never stalls
  * on the workspace-trust prompt — point --cd only at repositories you trust.
  *
@@ -37,7 +37,7 @@
  *   --lane <name>           Fleet lane from delegate-setup config (dials apply; explicit flags win).
  *   --model <name>          Cursor model (default: your Cursor default, usually
  *                           auto). List names with `cursor-agent models`.
- *   --read-only             Run in Cursor's plan mode: read-only analysis, no
+ *   --read-only             Run in Cursor's ask mode: read-only analysis, no
  *                           edits, no --force.
  *   --sandbox <mode>        Explicitly enable or disable Cursor's sandbox for
  *                           this dispatch (enabled | disabled).
@@ -90,7 +90,8 @@ const MAX_BUFFERED_CHARS = 1_048_576;
 
 const DEFAULT_TIMEOUT = "30m";
 const MAX_TIMER_MS = 2_147_483_647;
-const VERSION_PROBE_TIMEOUT_MS = 10_000;
+// A loaded Windows host made a 10s ceiling abort healthy dispatches; allow 60s (see #149).
+const VERSION_PROBE_TIMEOUT_MS = 60_000;
 const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:@/[\],=-]*$/;
 const SAFE_SESSION = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
 const SANDBOX_MODES = new Set(["enabled", "disabled"]);
@@ -403,7 +404,7 @@ function winq(value) {
 
 function buildArgv(opts) {
   const argv = ["--print", "--output-format", "stream-json", "--trust"];
-  if (opts.readOnly) argv.push("--mode", "plan");
+  if (opts.readOnly) argv.push("--mode", "ask");
   else if (opts.force) argv.push("--force");
   if (opts.sandbox) argv.push("--sandbox", opts.sandbox);
   if (opts.model) argv.push("--model", winq(opts.model));
@@ -805,7 +806,7 @@ function printSummary(result, resultPath) {
   if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not a cursor-agent error; check host memory and re-dispatch, or split the task into smaller briefs.");
   if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated cursor-agent (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\", \"stalled\", or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.resumed) lines.push("mode: resumed an existing session");
-  if (result.readOnly) lines.push("mode: read-only (plan)");
+  if (result.readOnly) lines.push("mode: read-only (ask)");
   if (result.resolvedModel) lines.push(`model: ${result.resolvedModel}${result.permissionMode ? `  ·  permission mode: ${result.permissionMode}` : ""}`);
   if (result.sessionId) lines.push(`session id (resume with: --session ${result.sessionId}): ${result.sessionId}`);
   const touched = result.touchedFiles;

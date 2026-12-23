@@ -2,13 +2,17 @@
 
 The original skills come from
 [amElnagdy/delegate-skills](https://github.com/amElnagdy/delegate-skills), pinned at
-[`3aa72d681a79e2a9d09bd9a316353003ae1cb4a7`](https://github.com/amElnagdy/delegate-skills/tree/3aa72d681a79e2a9d09bd9a316353003ae1cb4a7/skills).
-Files under `vendor/delegate-skills/upstream/skills/` preserve that revision with the
-MIT-licensed background submission for every worker (`delegate_submit`, `delegate_result`, thread
-resume, worker options, workspace claims and the `delegate.mjs` command), OpenCode 2.x
-`--standalone` and check-receipt extensions applied to `codex-background` and
-`opencode-delegate` (submission extension also documented in
-[adapters/codex-background-submit](../adapters/codex-background-submit/README.md)).
+[`b61f641b8a84a8be7659de9818cabefbb0e2eefb`](https://github.com/amElnagdy/delegate-skills/tree/b61f641b8a84a8be7659de9818cabefbb0e2eefb/skills).
+Files under `vendor/delegate-skills/upstream/skills/` preserve 18 of its workers and
+`delegate-setup` at that revision, with OpenCode 2.x `--standalone` and check-receipt
+extensions applied to `opencode-delegate`. The newer devin, mcode and trae workers are not packaged.
+
+`codex-background` is no longer an upstream skill. ztr1566 contributed it, and the upstream
+project [removed it](https://github.com/amElnagdy/delegate-skills/pull/174) because a host-side
+server did not fit that repository. It is maintained here under the same MIT license, with
+background submission for every worker (`delegate_submit`, `delegate_result`), thread resume,
+worker options, workspace claims and the `delegate.mjs` command. The
+[adapter patch](../adapters/codex-background-submit/README.md) carries it whole.
 The installer adds attribution and license files separately.
 
 Any ordinary delegation request that does not explicitly name Bridge defaults to the
