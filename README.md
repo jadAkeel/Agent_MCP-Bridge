@@ -6,6 +6,14 @@ Suppose one worker updates a parser while another writes tests. Each gets a list
 
 [Quick start](#quick-start) · [Installation](#install) · [Integration guide](docs/USER_GUIDE.md#9-reviewing-and-integrating-changes) · [CI results](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/workflows/ci.yml)
 
+## Just want to delegate one task?
+
+Ask Codex or Claude Code to "delegate this to Antigravity" or "ask OpenCode to implement this in the background".
+The worker runs in your existing workspace, you keep talking, and the orchestrator reviews and reports when it
+finishes. No worktree, queue or Bridge setup is involved. Start with [Simple delegation](docs/DELEGATION.md).
+
+The rest of this page covers the managed Bridge, for isolated and parallel work.
+
 ## How a change moves through the bridge
 
 1. **Set the scope.** The client names the files the worker can change, protected paths and the validation command. The [scope checks](lib/scope-contract.js) reject edits outside the contract.
@@ -21,8 +29,9 @@ Use trusted repositories. Read lists guide workers, while edit checks enforce th
 
 - Node.js 22.13 or newer
 - Git
-- OpenCode signed in to at least one provider (`opencode auth list`). The public installer accepts **1.18.32** or **2.2.2**. Select a V2 native binary with `--opencode-executable` if it is outside `PATH`. The Gemini profile requires the version-specific plugin manifest and, for V2, the pinned package supplied with `--v2-plugin-package-root`.
-- One MCP client: Codex CLI, Claude Code, or explicitly selected Cursor. Multiple clients can coexist; one is enough. Cursor desktop acceptance is tracked separately from configuration support.
+- For the primary Windows + Codex path: OpenCode **2.4.2**, `--profile pure`, and an explicit native executable. Run that executable with `--version`; a shell shortcut or an installed Desktop update may select a different version. Provider sign-in and model availability are checked separately before a real job.
+- Compatibility paths: OpenCode **1.18.32** remains supported; V2 Gemini remains pinned to **2.2.2** with its reviewed plugin package. The pure 2.4.2 target does not qualify newer binaries or plugins.
+- One MCP client: Codex CLI, Claude Code, or explicitly selected Cursor or Antigravity Desktop (`antigravity` / `agy`). Multiple clients can coexist; one is enough. Desktop client acceptance is tracked separately from configuration support.
 
 The default planner, builder, debugger, architect, reviewer and tester are configured for `opencode/muse-spark-1.3-contributor-free` in the pure profile. Signing in to Claude Code does not sign OpenCode in to a provider. Gemini is optional; it needs the Gemini setup profile and OpenCode provider sign-in.
 
@@ -45,58 +54,67 @@ These commands work in PowerShell (Windows 11) or a terminal (Linux/macOS):
 ```powershell
 git clone https://github.com/jadAkeel/Agent_MCP-Bridge.git
 cd Agent_MCP-Bridge
-node bin/install.js --yes
+node bin/install.js --interactive --client codex --profile pure --opencode-executable "C:/Tools/OpenCode/opencode.exe"
 ```
 
+Replace the executable path with your native OpenCode 2.4.2 binary. Preview the same
+selection with `--dry-run` instead of `--interactive`. The installer shows the exact
+client/runtime/skill changes before approval; it does not sign in or run a model.
+For the complete first-read, first-write and Queue walkthrough, start with
+[Onboarding](docs/ONBOARDING.md#windows--codex--opencode-242-pure).
+
 For a guided choice in a terminal, run `node bin/install.js` (or `--interactive`).
-Choose orchestrator(s): Codex, Claude Code, Cursor, or a comma-separated combination;
+Choose orchestrator(s): Codex, Claude Code, Cursor, Antigravity (`antigravity` or `agy`), or a comma-separated combination;
 then bridge workers/guides and any original independent delegate skills. Destinations
 and changes are displayed before one installation approval. No login, model selection,
 optional worker CLI installation or background-MCP bootstrap runs as an install side effect.
 For unattended use, `--yes` uses explicit flags/defaults without questions:
 
 ```powershell
+node bin/install.js --yes --client agy
 node bin/install.js --yes --client cursor --standalone-delegates claude,cursor,pi
-node bin/install.js --yes --client codex,cursor --workers opencode,codex
+node bin/install.js --yes --client codex,agy --workers opencode,codex
 ```
 
 OpenCode remains the required admission/runtime prerequisite. `--workers opencode,pi`
 adds the Pi bridge guide and records the runner with safety `deny`. Enabling Pi requires
 explicit acceptance with `--pi-safety unsandboxed-worktree` (or the chooser confirmation).
 It has no OS sandbox, supports builder/debugger file edits only and needs its CLI/auth/exact
-model allowlist separately. Pi is not supported in Light. [Pi worker](docs/pi-worker.md).
+model allowlist separately. Pi does not support the legacy Light option. [Pi worker](docs/pi-worker.md).
 Cursor-only setup needs no Codex/Claude CLI. Actual desktop/model-driven use remains a
 separate smoke check.
 
-This prepares lockfile dependencies, managed bridge registration, `bridge-plan`,
-`bridge-execute`, `bridge-learn` and the selected supported delegate guides. Default delegate:
+This prepares lockfile dependencies, managed bridge registration, `bridge-orchestrator`, `bridge-plan`,
+`bridge-execute`, `bridge-learn`, the selected supported bridge delegate guides, and by default `all`
+standalone `*-delegate` skills (use `--standalone-delegates none` or a subset to override). Default bridge delegate:
 OpenCode; choose `--delegates opencode,codex,pi` or `none`. Optional worker selection defaults
 its matching guides unless explicitly overridden. Codex delegation still requires explicit
 runner/model authorization. `--client codex|claude|both|cursor|all` or a client list selects clients. Use `--dry-run` for
 a write-free preview. `--yes` authorizes only the displayed installation changes.
 
-For the original independent delegate skills as well, select them explicitly:
+Standalone `*-delegate` skills are installed by default (`--standalone-delegates all`), or select a subset or `none` explicitly:
 
 ```powershell
-node bin/install.js --yes --standalone-delegates all
-# Or select a subset (the client CLIs can be installed/authenticated later):
+node bin/install.js --yes
+# Or select a subset or none (the client CLIs can be installed/authenticated later):
 node bin/install.js --yes --standalone-delegates claude,cursor,kimi
+node bin/install.js --yes --standalone-delegates none
 node bin/skill-package.js --list
 ```
 
-`all` adds 18 original CLI delegate skills plus `delegate-setup` and `codex-background`
-support files, pinned under MIT. Their relays run independently: they do **not** inherit
+`all` adds 18 standalone CLI delegate skills plus `delegate-setup`, `codex-background` (background submission for
+every worker) and the short [`delegate`](docs/DELEGATION.md) entry point. The vendored skills are pinned under MIT. Their relays run independently: they do **not** inherit
 bridge locks, scope enforcement, worktrees or integration receipts. Setup copies files;
 it does not configure a fleet, bootstrap another MCP server, install/authenticate these
 CLIs or run a provider task. Read the selected skill's own platform/permission caveats.
 Codex background use needs separate authorized `codex-background` setup. Existing differing
 personal skills are refused, never silently replaced. [Selection and boundaries](docs/ONBOARDING.md#independent-original-delegate-skills).
 
-Original names such as `opencode-delegate` retain the author's own workflow. Selecting
-one does not select managed Light, require a Bridge status check, or impose a Bridge
-worktree. Do not inject a preference for Bridge into an original skill just because
-Bridge is installed. The separately named `bridge-delegate-*` guides apply to managed
-Bridge work. See the [upstream preservation policy](docs/DELEGATE-UPSTREAM.md).
+Ordinary delegation requests that do **not** explicitly name Bridge default to the simple
+standalone `*-delegate` workflow (`opencode-delegate`, `codex-delegate`, `agy-delegate`, etc.):
+write a brief, run its relay (or `delegate_submit` via `codex-background`), and review the diff.
+Managed Bridge (`bridge-*` skills and `run_opencode_agent` / `run_opencode_parallel` / Bridge queue)
+is used **only** when the user explicitly requests Bridge by name. See the [upstream preservation policy](docs/DELEGATE-UPSTREAM.md).
 
 The installer checks versions and local doctor/health, never reads sign-in credentials or
 launches inference. It reports sign-in as unknown/needs-auth and requests a client restart.
@@ -120,7 +138,7 @@ The installer includes the `bridge-orchestrator` skill in the selected host's sk
 alongside the managed planning and execution guides. It teaches Codex Desktop to choose a
 worker, apply the runner-specific guidance, and keep each run or job ID available for follow-up.
 The lower-level `npm run setup` remains available after dependencies are installed. It
-checks prerequisites and sign-in, previews its changes for approval, creates the isolated
+checks prerequisites, previews its changes for approval, creates the isolated
 runtime, registers the installed client (Codex, Claude Code, or both) with the real server hash, copies managed agents/skills, and runs
 the doctor and health smoke. Re-running a completed setup changes nothing. Use
 `npm run setup -- --yes` for non-interactive approval, `--dry-run` for a write-free preview, or
@@ -134,7 +152,11 @@ The `agent-mcp-bridge` bin entry is ready for a future `npx` release; this packa
 
 1. Open Codex (or Claude Code) in your project, which must be a Git repository with at least one commit.
 2. Setup installs the `bridge-orchestrator` skill and the managed planning/execution guides for the selected client. The bridge also sends its delegation workflow in the MCP handshake (log.md B-177). The optional Codex agent profile `principal-engineer-orchestrator` remains available in `codex/agents/`.
-3. Ask: *"Run get_opencode_bridge_status for this project, then ask an OpenCode reviewer for a short opinion on the code."*
+3. Run `npm run doctor -- --cwd <project>` from the Bridge folder. Check the registration,
+   configured server/release, native OpenCode executable/version and integrity results.
+4. After choosing an available model/account and explicitly authorizing a real job, ask:
+   *"Use Bridge Direct to review README.md only, without edits, using the authorized model."*
+   A healthy doctor or tool listing alone does not prove this provider-backed journey.
 
 The public skills keep small/simple work direct when handoff costs more, and retain work
 needing the full project context or tightly coupled decisions, plus sensitive/critical/
@@ -142,11 +164,12 @@ high-impact implementation, with the orchestrator. Medium tasks and independent 
 tasks can qualify when bounded, non-critical and verifiable without repeating the work,
 and when useful work outweighs coordination costs. Difficulty alone does not decide
 delegation. For eligible
-managed work, choose **Light** for one sequential delegate (`run_opencode_agent`,
-`executionMode: "light"`) or the protected parallel path for independent tasks. The
-orchestrator implements the shared foundation and reviews, combines and verifies branch
-outputs before releasing the next dependent DAG stage. Light retains normal locks, scopes, writer worktrees, cancellation, result
-receipts and reviewed integration. It disables automatic rerouting/retry orchestration.
+managed work, choose **Bridge Direct** to wait for one job or an independent parallel
+batch, or **Bridge Queue** for durable background jobs, retries and later result lookup.
+Both retain the applicable locks, scopes, writer worktrees and reviewed integration.
+The orchestrator verifies combined predecessor output before starting dependent work.
+Legacy `executionMode: "light"` and pipeline tools remain compatibility interfaces;
+the normal tool catalogue exposes the 18 Direct/Queue tools.
 The [delegate audit](docs/DELEGATE-AUDIT.md) records the pinned upstream review and limits.
 Skills guide model decisions; they do not prove model adherence or create an OS sandbox.
 
@@ -216,11 +239,17 @@ for the existing crash/recovery and cross-process checks.
 
 When the log destination is writable and below its daily cap, errors are recorded in `<state-dir>/logs/bridge-YYYY-MM-DD.jsonl` (default `~/.codex/codex-opencode-mcp/logs/`), one redacted JSON line each with a readable `summary`: refused tool calls, failed agent runs, MCP validation errors, bridge crashes, and failures of `npm run setup`, `doctor`, `smoke:live`, `release:activate` and `test:release`. `npm run incidents` groups them, and job failures also appear in `<state-dir>/logs/issues.md`. URL passwords are redacted. Logging is best effort: when a bridge runtime incident cannot be persisted, one redacted `ops_log_write_failed` diagnostic with the incident goes to stderr per continuous failure episode, even with `CODEX_OPENCODE_LOG_LEVEL=off`. `CODEX_OPENCODE_OPS_LOG=off` intentionally disables persistence and this fallback.
 
+## Background work and completion
+
+[Choose a route and collect results](docs/BACKGROUND.md). Direct calls stay synchronous. Queue submissions and the OpenCode relay can signal completion to a connected MCP client. Installed worker guidance covers native command yielding, safe overlap and cleanup.
+
 ## Unattended runs
 
 A bridge lives only as long as its MCP client, so a batch of hundreds of queued jobs used to need a client open for hours. `npm run worker -- --repo <project> --enqueue jobs.jsonl --env-from codex` runs the bridge's own queue for one repository without a client: write one `enqueue_opencode_job` input per line (each with an `idempotencyKey`), start the worker, add more jobs to it while it runs with `--add more-jobs.jsonl`, watch it with `list_opencode_jobs` or `--status`, and stop it with `--stop` (`--now` cancels the running jobs) or Ctrl+C; jobs a stopped worker leaves behind stay parked for the next worker until `--release` hands them to the clients; `--until-empty` exits when the queue is done. Retries, fallback models, pauses and auto-integration work as in a client ([USER_GUIDE section 8](docs/USER_GUIDE.md#unattended-runs-queue-worker), [REFERENCE](docs/REFERENCE.md#queue-worker-binqueue-workerjs)).
 
 ## Status
+
+The primary candidate is Windows with Codex and OpenCode 2.4.2 pure. See [native verification](docs/PLATFORM-VERIFICATION.md) for dated results. Each candidate needs its own release checks.
 
 The maintainer uses the bridge with Codex and Claude Code on Windows 11. The [CI matrix](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/workflows/ci.yml) runs automated checks on Windows, Linux and macOS. Check individual jobs for the Node.js version you use.
 

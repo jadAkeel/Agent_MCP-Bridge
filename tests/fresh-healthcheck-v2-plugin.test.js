@@ -93,6 +93,46 @@ test("fresh immutable-release health validation accepts only the pinned V2 plugi
   await assert.rejects(validateCandidateReleaseEntry(entry), /package tree or npm lockfile/);
 });
 
+test("pure-v2 release identity requires the exact pure host and keeps every file pinned", async t => {
+  const f = await fixture(t);
+  const config = path.join(f.releaseRoot, "opencode", "opencode.jsonc");
+  const settings = path.join(f.releaseRoot, "opencode", "antigravity.json");
+  const pluginManifestPath = path.join(f.releaseRoot, "opencode", "plugin-integrity-manifest.json");
+  const manifestPath = path.join(f.releaseRoot, "release-manifest.json");
+  const gitignore = path.join(f.releaseRoot, "opencode", ".gitignore");
+  await writeFile(gitignore, "log/\n");
+  await writeFile(config, JSON.stringify({ plugins: [], permission: { "*": "deny" } }));
+  await writeFile(settings, "{}");
+  await writeFile(pluginManifestPath, JSON.stringify({ version: 1,
+    configs: [{ path: config, sha256: await shaFile(config) }],
+    settings: [{ path: settings, sha256: await shaFile(settings) }],
+  }));
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  Object.assign(manifest, { profile: "pure-v2", openCodeVersion: "2.4.2" });
+  for (const file of [config, settings, pluginManifestPath, gitignore]) manifest.files[path.relative(f.releaseRoot, file).split(path.sep).join("/")] = await shaFile(file);
+  const env = { ...f.env, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "false", XDG_CONFIG_HOME: f.releaseRoot,
+    CODEX_OPENCODE_AGENT_DIR: path.join(f.releaseRoot, "opencode", "agents"),
+    CODEX_OPENCODE_SKILL_DIR: path.join(f.releaseRoot, "opencode", "skills"),
+    CODEX_OPENCODE_PLUGIN_MANIFEST_PATH: pluginManifestPath,
+    CODEX_OPENCODE_EXPECTED_PLUGIN_MANIFEST_SHA256: await shaFile(pluginManifestPath),
+  };
+  const repin = async () => {
+    await writeFile(manifestPath, JSON.stringify(manifest));
+    env.CODEX_OPENCODE_EXPECTED_RELEASE_MANIFEST_SHA256 = await shaFile(manifestPath);
+  };
+  await repin();
+  const entry = { command: process.execPath, args: [f.serverPath], env };
+  assert.equal((await validateCandidateReleaseEntry(entry)).profile, "pure-v2");
+  await assert.rejects(validateCandidateReleaseEntry({ ...entry, env: { ...env, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "true" } }), /plugin-free V2/);
+  manifest.openCodeVersion = "2.4.4";
+  await repin();
+  await assert.rejects(validateCandidateReleaseEntry(entry), /exact qualified OpenCode/);
+  manifest.openCodeVersion = "2.4.2";
+  await repin();
+  await writeFile(config, "tampered");
+  await assert.rejects(validateCandidateReleaseEntry(entry), /manifest digest/);
+});
+
 test("fresh immutable-release health validation rejects linked plugin ancestors", async t => {
   const f = await fixture(t);
   const linkedParent = path.join(f.root, "linked-plugin-prefix");

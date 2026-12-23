@@ -55,7 +55,7 @@ In one sentence: **Codex decides, the bridge enforces, and OpenCode agents execu
 | **Codex** | The AI you talk to. It is the orchestrator and the only one allowed to integrate changes. | The Codex app/CLI |
 | **Codex orchestrator profile** | The Codex agent you select for work, `principal-engineer-orchestrator`. | `codex/agents/*.toml`, installed into `~/.codex` |
 | **MCP bridge** | A Node.js MCP server (`server.js`) that exposes 28 tools to its MCP clients, Codex and Claude Code. | This checkout, pinned by hash, or an immutable release folder (see [section 12](#12-updating-and-rolling-back)) |
-| **OpenCode** | The agent runtime that actually runs the helper agents. The default pure profile needs `1.18.32` or newer (1.18.32 is the tested version); the plugin manifest (`openCodeVersion` in `opencode/plugin-integrity-manifest.json`) requires exactly `1.18.32` for the Gemini profile. | Installed on `PATH` |
+| **OpenCode** | The worker runtime. Primary Windows/Codex: exactly `2.4.2` pure, selected by native executable. Compatibility: packaged V1 `1.18.32`; V2 Gemini `2.2.2` with its pinned plugin package. Provider acceptance is separate from installation. | Explicit native executable recommended |
 | **OpenCode agents** | Role profiles such as `builder`, `reviewer` and `debugger`. Each has fixed permissions and a pinned model. | `opencode/agents/*.md`, copied to the runtime folder automatically when a release starts |
 | **Skills** | Reusable instruction packs the agents load, such as `code-review-checklist` and `debugging-investigation`. | `opencode/skills/` |
 | **State store** | SQLite databases (one per project) holding jobs, locks, queues and audit records, plus retained worktrees. | `~/.codex/codex-opencode-mcp` |
@@ -131,14 +131,17 @@ What this means in practice:
 ### Steps
 
 1. Open Codex **in the project you want to work on**, not in this bridge repository.
-2. Select the agent **`principal-engineer-orchestrator`**.
-3. Type:
-   > Run `get_opencode_bridge_status` for this project, then ask an OpenCode reviewer for a short opinion on the code.
-4. Wait about 1–2 minutes. You should see:
-   - bridge status **healthy**;
-   - a review written by the OpenCode reviewer.
+2. Follow the [Windows/Codex first-use path](ONBOARDING.md#windows--codex--opencode-242-pure)
+   and check `doctor` for the configured release, registration and executable/version.
+   The `principal-engineer-orchestrator` agent is optional.
+3. Choose an available authorized account/model, then ask:
+   > Use Bridge Direct to review README.md only, without edits, using the authorized model.
+4. Inspect the status and report. This proves that read journey only. A writer/integration
+   journey, Queue recovery and another client each need their own checks.
 
-If both appear, the whole system works end to end.
+Use ordinary standalone `*-delegate` skills when Bridge was not explicitly requested.
+Within Bridge, **Direct** waits for a single job or independent parallel batch;
+**Queue** returns a durable job ID for later monitoring, retry or cancellation.
 
 ---
 
@@ -295,15 +298,16 @@ The bridge lets several agents run together **only when their write scopes canno
 - **Integration** is always one at a time per repository.
 - A **provider limit** (`CODEX_OPENCODE_PROVIDER_CONCURRENCY_LIMIT`, default `2`) caps how many model calls run at once across all Codex windows. This protects your account from rate limits.
 
-Three ways Codex can run parallel work:
+Two current Bridge execution modes:
 
 | Tool | Behaviour |
 | --- | --- |
-| `run_opencode_parallel` | Runs a small batch and waits for all of them. Simplest option. |
-| `enqueue_opencode_job` | Durable queue. Jobs survive restarts, and you can inspect or cancel them individually. |
-| `create_multi_agent_pipeline` → `run_multi_agent_pipeline` → `finalize_multi_agent_pipeline` | For large features: ownership, worktrees, integration order and final review/test gates. |
+| Bridge Direct: `run_opencode_agent` / `run_opencode_parallel` | Waits for one job or an independent batch. Validate parallel scopes/resources first. |
+| Bridge Queue: `enqueue_opencode_job` | Durable background jobs with individual IDs, monitoring, cancellation and retry policy. |
 
-Pipelines are for genuinely large work. The bridge rejects a pipeline that is too small.
+Legacy pipeline APIs and `executionMode: "light"` remain for compatibility but are
+not the normal tool catalogue or first-use path. Existing pipeline records still need
+their matching management tools; do not submit replacement work to bypass them.
 
 ### Long batches in the queue
 

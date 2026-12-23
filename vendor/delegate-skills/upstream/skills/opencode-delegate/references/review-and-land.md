@@ -7,7 +7,7 @@ green gate can't see.**
 
 ## Check the tests before trusting the gates
 
-If the diff touches existing tests, review those edits *first* — before the gate re-run means anything.
+If the diff touches existing tests, review those edits *first* — before accepting their check evidence.
 A weakened assertion, an added skip, or a deleted test makes the gate measure less than it did before
 the run; green is only meaningful if the yardstick wasn't shortened.
 
@@ -18,14 +18,26 @@ the run; green is only meaningful if the yardstick wasn't shortened.
 - **Loosened assertions** (exact match relaxed to contains/truthy, error-type checks broadened, tolerance
   widened): same treatment.
 
-## Re-run the gates yourself
+## Verify check evidence and run the missing checks
 
-`result.json` carries OpenCode's own claim that the gates passed. Treat that as a claim, not evidence —
-re-run the project's actual test/lint/build commands in the working tree and read the output. And keep
-the result in proportion: **passing is necessary, not sufficient.** An implementer can *game* a gate,
-not just misreport it — that is what the test check above and the sweep below exist to catch.
+`result.json` can contain both a summary claim and references to actual check output. A summary such
+as "gates passed" is not evidence. Inspect the recorded command and arguments, checked revision or
+file state, relevant dependencies, configuration, generated inputs, fixtures and environment, run time,
+exit status, and actual output. An
+existing task/run record can establish input identity; a full-tree hash is not required for every check.
 
-For changes with their own verification shape, go further:
+Reuse a valid receipt when those inputs still match the candidate. Run a check when its evidence is
+missing or unverifiable, relevant inputs changed afterward, user/repository/bridge rules require
+independent coordinator execution, or an uncovered risk needs verification. Prefer focused regression
+checks during rework; run broader gates when required or justified by the changed scope. Do not
+repeat an unchanged suite merely because both worker and coordinator review the result.
+
+After combining tasks or branches, establish evidence for the combined final candidate before
+accepting it; receipts for isolated components alone do not prove integration. The orchestrator
+retains diff review, test-integrity review, and the acceptance decision. **Passing is necessary, not
+sufficient:** weakened tests or hardcoded success can still produce green results.
+
+Require the following evidence when applicable, using the same reuse and rerun rules:
 
 - **Migrations / schema:** round-trip them (apply, reverse, re-apply on a scratch target) and check for
   drift, rather than trusting that "the migration is reversible."
@@ -108,8 +120,9 @@ drop the now-unused import." | node "<skill-dir>/scripts/relay.mjs" --resume-las
 (`<skill-dir>` is this skill's install directory — see [dispatch-and-poll.md](dispatch-and-poll.md).)
 
 `--resume-last` keeps OpenCode's session context from the first run (and its model), so a short delta is
-enough. Then review again — rework gets the same gate-rerun, test check, diff-read, and sweep as the
-original, no shortcuts. Repeat until it's right, then commit.
+enough. Then review again: inspect changed tests, read the diff, perform the sweep, and apply the
+check-evidence rules above. Re-run affected and independently required checks; retain still-applicable
+results for unchanged inputs. Accept rework only after its findings and required verification are resolved.
 
 ## Surface, don't absorb
 

@@ -1,3 +1,4 @@
+import { BACKGROUND_GUIDANCE } from "../bin/skill-package.js";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
@@ -63,12 +64,23 @@ test("independent selection preserves original files, helpers, links and license
   assert.equal([...subset.keys()].some(file => file.startsWith("codex-background/")), false, "individual selection must not silently install background service support");
   const sources = await verifySkillPackage();
   const rendered = await renderSkills({ delegates: ["opencode", "codex"], standaloneDelegates: all });
-  assert.equal([...rendered.keys()].filter(file => file.endsWith("/SKILL.md")).length, 26);
+  assert.equal([...rendered.keys()].filter(file => file.endsWith("/SKILL.md")).length, 27);
+  assert.match(rendered.get("delegate/SKILL.md"), /delegate_submit[\s\S]*run_in_background/);
+  assert.ok(rendered.has("codex-background/scripts/delegate.mjs"), "the entry point's command ships beside it");
+  assert.equal(subset.has("delegate/SKILL.md"), false);
   for (const name of Object.values(STANDALONE_SKILLS)) {
     const prefix = `vendor/delegate-skills/upstream/skills/${name}/`;
     const originals = [...sources].filter(([file]) => file.startsWith(prefix));
     assert.ok(originals.length >= 6);
-    for (const [file, content] of originals) assert.equal(rendered.get(`${name}/${file.slice(prefix.length)}`), content, "original scripts/references must not be rewritten");
+    for (const [file, content] of originals) {
+      const relative = file.slice(prefix.length);
+      const suffix = relative === "SKILL.md" && name !== "delegate-setup" ? BACKGROUND_GUIDANCE : "";
+      assert.equal(rendered.get(name + "/" + relative), content + suffix, "preserve every original byte and add only the documented link");
+    }
+    if (name !== "delegate-setup") {
+      assert.match(rendered.get(name + "/SKILL.md"), /references\/background\.md/);
+      assert.equal(rendered.get(name + "/references/background.md"), sources.get("skills/references/background.md"));
+    }
     assert.match(rendered.get(`${name}/LICENSE`), /Copyright \(c\) 2026 Ahmed Mohammed/);
     assert.match(rendered.get(`${name}/NOTICE.md`), /independently of Agent MCP Bridge/);
   }

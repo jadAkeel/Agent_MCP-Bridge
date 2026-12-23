@@ -90,13 +90,43 @@ try {
       git: { command: "git", args: [] }, opencode: { command: "opencode", args: [] }, codex: null, claude: null,
     }, run: (command, args) => { calls.push([command?.command, ...args]); return { status: 0, stdout: "1.18.32" }; } });
     assert.equal(checked.ok, true);
-    assert.deepEqual(checked.clients, { codex: false, claude: false, cursor: true });
+    assert.deepEqual(checked.clients, { codex: false, claude: false, cursor: true, antigravity: false });
     assert.deepEqual(calls, [["git", "--version"], ["opencode", "--version"], ["opencode", "auth", "list"]]);
     assert.equal(parseArguments(["--client", "cursor"]).cursorConfigPath, path.join(process.env.HOME, ".cursor", "mcp.json"));
+    assert.equal(parseArguments(["--client", "agy"]).antigravityConfigPath, path.join(process.env.HOME, ".gemini", "config", "mcp_config.json"));
     assert.throws(() => parseArguments(["--cursor-config", "mcp.json"]), /requires --client cursor/);
+    assert.throws(() => parseArguments(["--antigravity-config", "mcp_config.json"]), /require --client antigravity/);
     assert.throws(() => parseArguments(["--client", "cursor", "--skip-claude-code"]), /means --client codex/);
     assert.equal(preflight({ ...cursor, client: "both" }, { env: process.env, log: () => {}, commands: { codex: null, claude: null },
       run: (command) => ({ status: command ? 0 : 1, stdout: "1.18.32" }) }).ok, false);
+  });
+
+  await check("Antigravity (--client agy) installs mcp_config.json, shares .agents/skills via skills.json, and stays byte-identical on reinstall", async () => {
+    const agyHost = path.join(scratch, "agy-only", "host");
+    const agyHome = path.join(agyHost, ".gemini", "config");
+    const agyOptions = optionsFor("agy-only", ["--skills", "--client", "agy", "--host-home", agyHost, "--antigravity-home", agyHome, "--standalone-delegates", "opencode"]);
+    await mkdir(agyHome, { recursive: true });
+    await writeFile(path.join(agyHome, "mcp_config.json"), '{"mcpServers":{"other":{"url":"https://example.invalid/mcp"},"opencode":{"url":"https://example.invalid/stale","serverUrl":"https://example.invalid/stale2","type":"stdio","keepFlag":true}}}\n');
+    output.length = 0;
+    assert.equal(await apply(agyOptions, { commands: { codex: null, claude: null } }), 0, output.join("\n"));
+    const entry = await loadMcpEntry(agyOptions.configPath);
+    const mcpDoc = JSON.parse(await readFile(path.join(agyHome, "mcp_config.json"), "utf8"));
+    assert.deepEqual(mcpDoc.mcpServers.other, { url: "https://example.invalid/mcp" });
+    assert.deepEqual(mcpDoc.mcpServers.opencode, { keepFlag: true, command: entry.command, args: entry.args, env: entry.env });
+    const skillsDoc = JSON.parse(await readFile(path.join(agyHome, "skills.json"), "utf8"));
+    assert.deepEqual(skillsDoc.entries, [{ path: path.join(agyHost, ".agents", "skills").split(path.sep).join("/") }]);
+    assert.ok(existsSync(path.join(agyHost, ".agents", "skills", "opencode-delegate", "SKILL.md")));
+    assert.ok(existsSync(path.join(agyHost, ".agents", "skills", "bridge-orchestrator", "SKILL.md")));
+    assert.match(output.join("\n"), /Restart Antigravity/);
+    const beforeManifest = await readFile(path.join(agyOptions.stateDir, "installation-manifest.json"), "utf8");
+    const beforeMcp = await readFile(path.join(agyHome, "mcp_config.json"), "utf8");
+    const beforeSkills = await readFile(path.join(agyHome, "skills.json"), "utf8");
+    const beforeDir = await readdir(agyHome);
+    assert.equal(await apply(agyOptions, { commands: { codex: null, claude: null } }), 0);
+    assert.equal(await readFile(path.join(agyOptions.stateDir, "installation-manifest.json"), "utf8"), beforeManifest);
+    assert.equal(await readFile(path.join(agyHome, "mcp_config.json"), "utf8"), beforeMcp);
+    assert.equal(await readFile(path.join(agyHome, "skills.json"), "utf8"), beforeSkills);
+    assert.deepEqual(await readdir(agyHome), beforeDir);
   });
 
   await check("Cursor-only apply preserves unselected Claude config and writes the canonical safety-pinned stdio entry", async () => {
@@ -454,7 +484,7 @@ try {
     const entry = await loadMcpEntry(claudeOnly.configPath);
     assert.deepEqual(JSON.parse(await readFile(claudeOnly.claudeConfigPath, "utf8")).mcpServers.opencode, { type: "stdio", ...entry });
     assert.ok(output.some((line) => /Bridge daily doctor: healthy/.test(line)), "the doctor still compares the Claude entry with the canonical one");
-    assert.match(text, /Setup verified\.\n1\. Restart Claude Code\.\n2\. Run npm run smoke:live once\./);
+    assert.match(text, /Setup verified\.\n1\. Restart Claude Code\.\n2\. Run npm run smoke:live:health \(no model request\)\./);
     assert.doesNotMatch(text, /Restart Codex/);
     const before = await saved(path.dirname(claudeOnly.codexHome));
     output.length = 0;
@@ -497,10 +527,11 @@ try {
     assert.equal(probe("1.18.34", "gemini").ok, false);
     assert.match(probe("1.18.34", "gemini").text, /install: OpenCode 1\.18\.32 for V1 or exactly 2\.2\.2 with @cortexkit\/opencode-antigravity-auth@3\.0\.19 for V2/);
     assert.equal(probe("1.18.32", "gemini").ok, true);
-    assert.equal(probe("2.2.2").ok, true, "the V2 pure profile accepts its exact runtime pin");
-    const unsupportedV2 = probe("2.2.3");
+    assert.equal(probe("2.4.2").ok, true, "the V2 pure profile accepts its exact runtime pin");
+    assert.equal(probe("2.2.2").ok, false, "the plugin pin does not qualify a pure runtime");
+    const unsupportedV2 = probe("2.4.4");
     assert.equal(unsupportedV2.ok, false, "V2 stays pinned until a newer runtime is qualified");
-    assert.match(unsupportedV2.text, /exactly OpenCode 2\.2\.2 for V2/);
+    assert.match(unsupportedV2.text, /exactly OpenCode 2\.4\.2 for V2/);
     assert.equal(probe("2.2.2", "gemini").ok, false, "V2 Gemini requires its pinned plugin package root");
     const geminiPrefix = path.join(scratch, "gemini-v2-plugin-prefix");
     const geminiPackage = path.join(geminiPrefix, "node_modules", "@cortexkit", "opencode-antigravity-auth");
@@ -708,6 +739,16 @@ try {
     assert.deepEqual(Object.fromEntries(await Promise.all(afterManifest.files.map(async entry => [entry.file, hash(await readFile(entry.file))]))), before);
     const file = path.join(packaged.hostHome, ".agents", "skills", "bridge-plan", "SKILL.md");
     const original = await readFile(file, "utf8");
+    // Simulate the last owned version, preserving the real install inventory.
+    const previous = "previous managed version\n";
+    await writeFile(file, previous);
+    const older = structuredClone(afterManifest);
+    older.packageVersion = "1.2.0";
+    older.files.find(item => item.file === file).sha256 = hash(previous);
+    await writeFile(manifestPath, JSON.stringify(older));
+    assert.equal(await apply(packaged), 0);
+    assert.equal(await readFile(file, "utf8"), original);
+    assert.match(original, /references\/background\.md/);
     await writeFile(file, original + "\nuser customization\n");
     const config = await readFile(packaged.configPath, "utf8");
     await assert.rejects(apply(packaged), /User-modified or unowned installation conflict/);

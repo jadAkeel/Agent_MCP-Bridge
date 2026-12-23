@@ -689,6 +689,7 @@ async function skipReceiptFixture(spec) {
   await writeFile(path.join(root, "package.json"), JSON.stringify({ type: "module", scripts: {
     "test:commands": "node tests/skip-gate.js --self-test && node tests/skip-gate.js --reset && node tests/fixture.js && node tests/skip-gate.js --summary" } }));
   for (const [file, bytes] of Object.entries({ "server.js": "// scratch server\n", "package-lock.json": "{}\n", "lib/fixture.js": "// scratch lib\n",
+    "README.md": "# Fixture Bridge\n",
     "skill-package-manifest.json": "{}\n", "LICENSE": "fixture license\n", "docs/ONBOARDING.md": "fixture onboarding\n",
     "docs/CURSOR.md": "# Fixture Cursor guide\n",
     "docs/CROSS-PLATFORM.md": "# Fixture platform guide\n", "docs/PLATFORM-VERIFICATION.md": "# Fixture evidence\n",

@@ -1,10 +1,58 @@
 # Onboarding: a new operator, from nothing to a first reviewed change
 
-This guide sets up the bridge on a machine that is not the author's, in the order you will
-need it. Every command below was run once in a scratch setup (all state, the Codex home, the
-Claude config and the test project under one throwaway folder) unless it is marked
-**Not run here**, with the reason. The [User Guide](USER_GUIDE.md) explains how the system works;
-the [Reference](REFERENCE.md) lists every variable and tool.
+Start with the current Windows/Codex path below. The longer manual sections also cover
+legacy and optional clients/profiles. Their historical scratch results do not qualify a
+new runtime, a fresh machine or provider access. The [User Guide](USER_GUIDE.md) explains
+daily operations; the [Reference](REFERENCE.md) lists configuration and compatibility APIs.
+
+## Windows + Codex + OpenCode 2.4.2 pure
+
+1. Check Node >=22.13.0, Git and Codex. Run the **native executable** you intend to
+   use with `--version`; it must report `opencode v2.4.2`. Desktop shortcuts and
+   shell functions can point at another binary. Use its full path in every setup command.
+2. From the matching Bridge source/runtime candidate, preview installation:
+
+   ```powershell
+   node bin/install.js --dry-run --client codex --profile pure --opencode-executable "C:/Tools/OpenCode/opencode.exe"
+   ```
+
+   Replace that path with your binary. Inspect the shown configuration, runtime and
+   skill destinations. The normal installer includes all standalone delegate skills;
+   use `--standalone-delegates none` or selected names if preferred. This copies guides,
+   not authenticated CLIs or running helper services. Existing differing personal skills
+   are reported as conflicts; resolve each deliberately rather than overwrite them.
+3. When the displayed changes are approved, rerun with `--interactive` instead of
+   `--dry-run` (or use `--yes` for that approved selection). The installer checks
+   local health and prints restart instructions. It does not authenticate a provider
+   or authorize inference. Keep helpers on demand; no startup hook is required.
+4. Run `npm run doctor -- --cwd <project>`. Confirm the configured server/release,
+   registration state, exact executable/version and integrity results. Run the doctor
+   from the matching candidate/release; an old release uses its own pinned hash rules.
+   A disabled registration is distinct from a broken installation. Enabling it and
+   restarting Codex are separate operator actions after reviewing that configuration.
+5. Choose an available account/model and authorize the first **Bridge Direct read**:
+   ask Codex to read `README.md` only, with `write:false` and a read Scope Contract.
+   Check the returned status and actual report. Health/discovery alone cannot prove this.
+6. For the first **Bridge Direct write**, use a disposable Git project with one commit.
+   Ask for one small file change with explicit owned/forbidden paths and a meaningful
+   validation command. Inspect the retained worktree and diff, preview integration,
+   then apply with the exact reviewed `previewReceipt`. Confirm the resulting file
+   and validation result before using a real project. See steps 9-11 below.
+7. Use **Bridge Queue** when a task should run in the background. Save the returned
+   job ID, then use `get_opencode_job` on a later turn. Cancellation uses that same ID;
+   a lost response is a reason to retrieve it, not submit duplicate work. Review and
+   integrate a writer's retained output just as for Direct. See USER_GUIDE section 8.
+
+Keep three results separate: local fixture checks, native health/discovery with no
+model, and provider-backed read/write acceptance. Record which actually ran for the
+candidate. Until a candidate passes its release gate and is approved, leave the existing
+client entry and previous release unchanged. Build/inspect with
+`npm run release:activate -- --check-only --skip-claude-code --config <candidate-config>`;
+use an isolated candidate config, not personal credentials or live state, for local review.
+
+The installer targets pure OpenCode **2.4.2** for V2. V1 **1.18.32** remains a
+compatibility path; V2 Gemini stays pinned to **2.2.2** and its reviewed plugin package.
+Do not infer support for 2.4.4, other binaries or plugin versions from the pure target.
 
 Placeholders used throughout:
 
@@ -25,7 +73,7 @@ instead of `&&` there.
 | --- | --- | --- |
 | Node.js | 22.13 or newer | `node --version` |
 | Git | Any current version (the scratch run used 2.39) | `git --version` |
-| OpenCode | Exactly 1.18.32 for the public Skill installer and Gemini profile; lower-level pure setup without `--skills` accepts 1.18.32 or newer, with separate verification required for untested versions | `opencode --version` |
+| OpenCode | Primary V2 pure: exactly 2.4.2. Compatibility: V1 packaged/Gemini 1.18.32; V2 Gemini 2.2.2 with its reviewed plugin package. Lower-level V1 pure can accept newer V1 versions as unverified. | `<native-opencode> --version` |
 | Codex CLI **or** Claude Code | One MCP client is enough; setup registers whichever is installed (`--client` chooses) | `codex --version` / `claude --version` |
 
 Python is not needed (log.md B-176).
@@ -90,8 +138,9 @@ Defaults: `$CODEX_HOME` (or `~/.codex`), runtime `<CODEX_HOME>/opencode-bridge-r
 state `<CODEX_HOME>/codex-opencode-mcp`. Use `--codex-home`, `--runtime-dir`, `--state-dir`
 and `--claude-config` to isolate another setup, `--client codex|claude|both` to choose the clients instead of detecting them (`--skip-claude-code` means `--client codex`),
 `--provider-limit N` (default 2), and `--dry-run` to preview without writing anything.
-The default profile is `pure` (OpenCode 1.18.32 or newer); `--profile gemini` requires the reviewed plugin cache and
-exactly OpenCode 1.18.32 (see [Reference](REFERENCE.md#managed-gemini-oauth-profile)).
+The default profile is `pure` (V2 exactly 2.4.2; legacy V1 >=1.18.32 for low-level setup).
+`--profile gemini` requires its reviewed plugin cache and exact runtime: V1 1.18.32
+or V2 2.2.2 (see [Reference](REFERENCE.md#managed-gemini-oauth-profile)).
 Existing Codex configs are backed up as `config.toml.setup-backup-<time>`; only the
 `opencode` tables are replaced. Other TOML bytes stay identical. A second completed run
 is a no-op. The manual steps below explain what setup writes.
@@ -497,7 +546,7 @@ From the downloaded/cloned package directory, after prerequisites:
 node bin/install.js --yes
 ```
 
-Windows 11, Linux or macOS, Node >=22.13.0 with npm, Git, OpenCode **1.18.32**, and
+Windows 11, Linux or macOS, Node >=22.13.0 with npm, Git, OpenCode **2.4.2 pure** (or a documented compatibility profile), and
 Codex CLI and/or Claude Code (or explicitly selected Cursor) are prerequisites.
 The command above also works unchanged in a POSIX terminal. See
 [native evidence and limits](CROSS-PLATFORM.md) before treating a platform as verified.

@@ -16,6 +16,7 @@ import { isMainModule, requireSelfTestRun, selfTestPassed } from "./main-module.
 import { recordCliFailure } from "./ops-log.js";
 import { inspectV2PluginPackageRoot } from "../lib/v2-plugin-package.js";
 import { readPinnedV2Manifest, verifyV2RuntimeProfile } from "../lib/v2-runtime-profile.js";
+import { OPENCODE_V2_PURE_VERSION } from "../lib/opencode-v2.js";
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);
 requireSelfTestRun(import.meta.url);
@@ -231,8 +232,12 @@ async function validateCandidateReleaseEntry(entry) {
     throw new Error("Candidate release manifest must contain version 1 and a files object.");
   }
   const profile = releaseManifest.profile || "legacy";
-  if (profile !== "legacy") {
+  if (!["legacy", "pure-v2"].includes(profile)) {
     throw new Error(`Candidate release manifest has an unsupported profile: ${profile}.`);
+  }
+  if (profile === "pure-v2" && (releaseManifest.openCodeVersion !== OPENCODE_V2_PURE_VERSION
+    || env.CODEX_OPENCODE_CLI_MAJOR !== "2" || env.CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS !== "false")) {
+    throw new Error("Candidate pure-v2 release requires its exact qualified OpenCode version and plugin-free V2 configuration.");
   }
   const releaseFiles = releaseManifest.files;
   const manifestFiles = Object.keys(releaseFiles).sort();
@@ -351,6 +356,12 @@ async function validateCandidateReleaseEntry(entry) {
   }
   const pluginModeError = immutableReleasePluginModeError(env);
   if (pluginModeError) throw new Error(pluginModeError);
+  if (profile === "pure-v2") {
+    const config = JSON.parse(await readFile(path.join(releaseRoot, "opencode", "opencode.jsonc"), "utf8"));
+    if (Object.hasOwn(config, "plugin") || !Array.isArray(config.plugins) || config.plugins.length || config.permission?.["*"] !== "deny") {
+      throw new Error("Candidate pure-v2 configuration must disable plugins and deny unknown tools.");
+    }
+  }
   return { releaseRoot, serverPath, profile, integrityMode: "immutable-release" };
 }
 

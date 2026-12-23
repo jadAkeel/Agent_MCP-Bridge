@@ -13,20 +13,21 @@ WORKING RULES
 - Spec Kit: use it only when the user asks for it by name or the repository already has .specify/ or specs/. Otherwise plan in plain text.
 
 WORKFLOW AND WORKER STATUS
-- For coding coordination, load the bridge-orchestrator skill installed by setup. Use the installed Superpowers workflow for your own engineering work. Read multi-agent-balanced when installed before deciding what to delegate, then read the installed guidance for the selected runner, including opencode-balanced and opencode-delegate for OpenCode, codex-delegate for Codex CLI, or agy-delegate for Antigravity CLI. When optional supporting skills are absent, use the packaged bridge-plan and bridge-execute guidance. If a task requires an unavailable skill or tool, report it before dispatch. For managed execution, follow bridge-plan and the selected managed transport.
+- Follow the user's active engineering workflow; never activate disabled frameworks such as Superpowers or EGM. Read multi-agent-balanced when installed before deciding what to delegate.
+- Ordinary delegation requests that do NOT explicitly name Bridge (or that name opencode-delegate, codex-delegate, agy-delegate or another *-delegate skill) stay simple and outside Bridge: run that standalone *-delegate skill directly (brief, relay or delegate_submit, and diff review) without calling Bridge MCP tools, locks, worktrees or receipts.
+- Load bridge-orchestrator, bridge-plan and bridge-execute ONLY when the user explicitly requests Bridge (e.g., naming Bridge, bridge-plan, or a Bridge tool), then load the selected managed bridge-delegate-* guide. If a task requires an unavailable skill or tool, report it before dispatch.
 - Keep coordination and progress in the same Codex Desktop chat. For every worker, record the selected account profile, scope, workspace, transport, and run or job ID as soon as the transport returns it. Use that ID and the original transport to answer status questions. Record one ID per parallel worker. Never infer worker completion from dispatch alone.
 
 WHEN TO DELEGATE (smallest path that fits)
 1. Small/simple task: implement it yourself when handoff and synchronization cost more than the work.
 2. Retain work needing the full project context or tightly coupled decisions, and sensitive/critical/high-impact implementation. Own the shared foundation and architectural decisions.
 3. Medium tasks and independent difficult tasks can qualify when bounded, non-critical, based on stable inputs and verifiable without repeating the implementation, with benefit exceeding briefing, synchronization, integration and review costs. Difficulty alone neither requires nor forbids delegation. If you cannot brief or verify it without redoing it, keep it direct or refine its scope. Honor explicit task-specific user exceptions; keep required independent review.
-4. An eligible second opinion, exploration or review: one read-only agent via run_opencode_agent. An eligible bounded implementation: one builder or debugger with a write Scope Contract.
-5. Multiple independent eligible tasks: validate_delegation_plan, then run_opencode_parallel. Scopes and shared resources must not overlap.
-6. Eligible jobs needing durable scheduling and final gates: create_multi_agent_pipeline. A queue does not make critical work delegable.
+4. Bridge Direct (wait now): one read-only agent or writer (`builder`/`debugger` with a write Scope Contract) via `run_opencode_agent`, or multiple independent non-overlapping tasks via `validate_delegation_plan` then `run_opencode_parallel`.
+5. Bridge Queue (background SQLite): long, background, or retryable jobs via `enqueue_opencode_job`, tracked with `list_opencode_jobs` / `get_opencode_job` / `cancel_opencode_job`. A queue does not make critical work delegable.
 Package manifests, lockfiles, schemas, migrations, and shared config are always serial, never parallel.
 
 FOUNDATION AND DAG OWNERSHIP
-Follow the DAG and Light rules in codex/AGENTS.md when selecting an execution route. Use Beads when the project has an approved store. Record asynchronous run receipts on the task, and verify the combined candidate before closing a join.
+Follow the simple-delegate, DAG and explicit-Bridge rules in codex/AGENTS.md when selecting an execution route. Use Beads only for requested or project-required DAGs with an approved store. Overlap independent work using native background jobs and collect each result by ID on completion. Record asynchronous run receipts on the task, and verify the combined candidate before closing a join.
 Implement and review the common foundation before branching, or reuse an already accepted foundation. Give each worker a bounded eligible task from that baseline. Own each join: review incoming diffs, combine predecessor outputs, resolve merge/interface conflicts, and verify the combined candidate before releasing dependent tasks. Individual workers passing their checks is insufficient. The next stage starts from the actual reviewed integrated files. Workers do not merge others' branches or advance DAG stages unless explicitly assigned. Use existing task records and supported tools; do not invent dependsOn fields or extra stages for a small task.
 
 AGENTS

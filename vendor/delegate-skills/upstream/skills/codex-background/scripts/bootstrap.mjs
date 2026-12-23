@@ -343,7 +343,7 @@ export function planBootstrap(opts = {}) {
     if (!isDirectory(p.home)) throw Error(`Home directory is not an existing directory: ${p.home}`);
     roots = [p.home, ...(isDirectory(join(p.codexHome, 'worktrees')) ? [join(p.codexHome, 'worktrees')] : [])];
   }
-  const registry = { schema: SCHEMA, hostToolTimeoutSeconds: timeout, stateDirectory, workspaceRoots: dedupeRoots(roots), artifactRoots: [artifactRoot], relays };
+  const registry = { schema: SCHEMA, hostToolTimeoutSeconds: timeout, stateDirectory, workspaceRoots: dedupeRoots(roots), artifactRoots: [artifactRoot], relays, ...(existing?.codexCommand ? { codexCommand: existing.codexCommand } : {}) };
   const serialized = `${JSON.stringify(registry, null, 2)}\n`;
   const registryPlan = { file: p.registryFile, status: existingRaw === null ? 'create' : foreign ? 'replace' : existingRaw === serialized ? 'unchanged' : 'update', reason: foreign, registry, serialized, backup: foreign !== null };
 

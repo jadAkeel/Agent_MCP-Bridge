@@ -156,8 +156,10 @@ re-polls. Running bootstrap later migrates a manual setup into the managed block
 
 ## Codex host behavior
 
-Restart/reload the MCP connection after changing the registry. Invoke the exposed MCP tool directly,
-or through a host execution primitive that keeps the outer request pending for its full budget.
+Restart/reload the MCP connection after changing the registry or server code. Let active
+delegations finish first, since shutting down their owning connection aborts them.
+For blocking calls, invoke the exposed MCP tool directly or through a host execution
+primitive that keeps the outer request pending for its full budget.
 An outer execution wrapper with a short yield timeout can resume model inference independently of
 this server. Do not drive functions.exec/wait, sleep or status loops to wait for delegation.
 The adapter cannot override Desktop/App Server's host timeout or scheduling policy. Validate the
@@ -166,18 +168,26 @@ reasoning tokens in Desktop.
 
 ## Tools and arguments
 
-- delegate_run requires runId (1–80 letters/digits/underscore/hyphen), implementer, brief, workspace,
-  outputDirectory and positive integer relayTimeoutSeconds. Optional relayArgs is a string array.
+- delegate_run and delegate_submit require implementer, an absolute workspace and exactly one of task (text) or
+  brief (absolute file). Optional: runId (1–80 letters/digits/underscore/hyphen, generated when omitted),
+  outputDirectory (default <first artifact root>/runs/<runId>), relayTimeoutSeconds (default 3600, capped by the host
+  budget), provider, model, effort, readOnly, session, resumeLast, allowSharedWrites and relayArgs (a string array).
   No executable/relay paths or other fields are accepted. Common --brief, --cd, --out-dir and
   --timeout flags, including equals syntax, cannot occur in relayArgs.
+- The structured options map to each relay's own flags (scripts/workers.mjs). An option the relay lacks, or one that
+  is also in relayArgs, is refused before launch. OpenCode's provider becomes the prefix of its provider/model value.
+- delegate_submit returns {runId, adapterStatus: "submitted", onCompletion} after claiming and spawning the run.
+  onCompletion is resumes_this_thread when the client is Codex, it sent a thread id and notify is not "none".
+- delegate_result takes runId and returns in_progress, the terminal outcome or recovery_required. Without a runId it
+  lists up to 20 submitted runs whose results no client has received.
 - delegate_wait requires only runId. It waits on the original owned job or returns its persisted
   terminal outcome. Use it for reattachment after interruption, never as periodic status polling.
 - delegate_abort requires only runId. It stops a currently owned job and waits for closure.
   It cannot abort unresolved jobs from another server instance or a prior crashed server.
 
 Inside the ownership supervisor, the relay invocation is Node + registered relay + relayArgs followed by --brief, --cd, --out-dir and
---timeout derived from the structured fields. Provider flags, argument ordering within relayArgs,
-models, variants and resume IDs are neither translated nor interpreted. Existing relays validate
+--timeout derived from the structured fields. Structured options come first, then
+relayArgs unchanged and in order. Existing relays validate
 unsupported flags as before. An additional --add-dir is checked against approved workspace roots
 without rewriting the value. Other provider paths and permissions retain their native semantics.
 
@@ -203,6 +213,39 @@ Both timers run in the server process,
 without notifications or model inference. Explicit abort and graceful shutdown terminate the owned
 process tree (taskkill on Windows; owned Linux process group/subreaper TERM then KILL).
 
+## Completion delivery in Codex
+
+These are separate steps, and each leaves its own evidence in the run's state directory:
+
+| Step | Evidence |
+| --- | --- |
+| Worker closed, descendants gone | `relay-exit.json`, `owner-outcome.json` |
+| Result persisted | `outcome.json` |
+| MCP log event emitted | `delivery.json` `eventEmittedAt`. Codex 0.179.0 does not show it to the model |
+| Thread resumed | `delivery.json` `wake.status`: `queued`, `skipped` or `failed` with a reason |
+| Result received by a client | `delivery.json` `collectedAt` |
+
+Codex sends the thread id with each tool call. After `outcome.json` is written, and only if nobody has collected the
+result, the server runs `codex queue --thread <id> --message <text>` once. The text holds the runId, worker key and
+status, never worker output or paths. An idle loaded thread starts a turn at once; a busy one takes the message after
+its current turn. A closed thread keeps it until reopened: the server does not pass `--resume`, which needs a daemon.
+There is no retry. The executable is the Codex process that started the server, else `codex` on PATH; a registry may
+pin one with `"codexCommand": ["/absolute/codex"]`. CODEX_HOME comes from the environment or the bootstrap layout.
+Each automatic turn uses that thread's model and permissions and costs one normal turn.
+
+## Workspace claims
+
+A writing run records `workspace-claims/<runId>.json` under the state directory and removes it when it closes.
+Another writer in the same, a parent or a nested directory is refused while that run's server or supervisor is alive.
+Claims cover servers and shell runs that share the state directory. They do not see Agent MCP Bridge locks, workers
+started by calling relay.mjs directly, or people editing files.
+
+## Shell hosts
+
+`scripts/delegate.mjs` hosts one run in the foreground of its own process. It uses the `*-delegate` skills installed
+beside it and, when a bootstrapped Codex registry exists, that registry's state and artifact directories, so run IDs
+and claims are shared. Otherwise state lives in `~/.delegate-skills/background`. It needs no registration.
+
 ## Results, cancellation and recovery
 
 Each run has an exclusive durable state directory, run.json, stdout.log, stderr.log and outcome.json.
@@ -211,9 +254,9 @@ Used IDs/output paths are not automatically reusable, even after a failure. Keep
 filesystem that supports exclusive creation and atomic rename, with access restricted to the user.
 Do not remove state while runs are active; archive it only after reviewing completed work.
 
-Relay stdout/stderr go to local files; no progress/log MCP notifications are emitted. The one
+Relay stdout/stderr go to local files; no progress notifications are emitted. The one
 completion response contains adapterStatus, exitCode/signal, artifact/log paths and resultText with
-resultEncoding. result.json is never parsed, repaired or overwritten. Its whitespace, finalMessage,
+resultEncoding, plus `summary`, a provider-neutral view read from result.json. result.json is never repaired or overwritten. Its whitespace, finalMessage,
 threadId, provider resume fields and custom artifacts survive unchanged. Binary content is returned
 as base64. Missing results and nonzero exits are adapter failures; a forced kill never fabricates a
 provider result. Review relay status separately even when adapterStatus is completed.

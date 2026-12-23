@@ -49,10 +49,13 @@ accurate.
 Per-task review proves each step in isolation; it doesn't prove the steps cohere. After the last task,
 verify the whole:
 
-- Run the full test/build once more on the final tree — not just the last task's slice.
-- Do a repo-wide check for the thing the queue was about (e.g. after a removal, grep the entire tree
+- Verify the required integration/test/build coverage on the combined final tree. Reuse receipts
+  that cover that exact candidate and matching inputs; otherwise run the missing or affected gates.
+  Per-task results alone do not establish combined coverage, and required independent runs still apply.
+- Verify a repo-wide check for the thing the queue was about (e.g. after a removal, grep the entire tree
   for any surviving reference; after a rename, confirm no stragglers).
-- For schema work, replay all the new migrations from a clean state and check for drift.
+- For schema work, verify evidence of replaying all new migrations from a clean state and checking
+  for drift. Reuse or execute these checks under the [review rules](review-and-land.md#verify-check-evidence-and-run-the-missing-checks).
 - Then push and open or update the PR, with a description that reflects what actually shipped.
 
 ## When to stop and ask

@@ -3,7 +3,9 @@
 ## Installation contract
 
 The public installer targets Windows 11, Linux and macOS. It requires Node
-**>=22.13.0** (the built-in SQLite API), npm, Git and OpenCode **1.18.32**.
+**>=22.13.0** (the built-in SQLite API), npm and Git. The primary Windows + Codex
+candidate targets exactly OpenCode **2.4.2 pure**. Compatibility paths retain OpenCode
+**1.18.32** and the separate V2 Gemini **2.2.2** plugin pin.
 CI covers the exact Node minimum, current Node 22.x and Node 24.x on all three
 operating systems. Other Node majors satisfy the engine range but are outside
 this maintained CI matrix. Native results, rather than simulated platform flags,

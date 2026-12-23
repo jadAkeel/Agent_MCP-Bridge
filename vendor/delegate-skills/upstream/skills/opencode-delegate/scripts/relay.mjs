@@ -45,6 +45,7 @@
  *                           run may then hang if the agent is set to ask for a permission).
  *   --resume-last           Continue the most recent OpenCode session; send only the delta brief.
  *   --session <id>          Continue a specific session id (ses_...); send only the delta brief.
+ *   --standalone            Use a private OpenCode 2.x server for this run.
  *   --pure                  Run OpenCode without external plugins (cleaner event stream).
  *                           1.x only; rejected on 2.x, which dropped the flag.
  *   --timeout <dur>         Relay-side watchdog (default: off). Durations use h/m/s
@@ -208,6 +209,7 @@ function parseArgs(argv) {
     auto: true,
     resumeLast: false,
     session: null,
+    standalone: false,
     pure: false,
     timeout: null,
     outDir: null,
@@ -237,6 +239,7 @@ function parseArgs(argv) {
       case "--no-auto": opts.auto = false; break;
       case "--resume-last": opts.resumeLast = true; break;
       case "--session": opts.session = next(); break;
+      case "--standalone": opts.standalone = true; break;
       case "--pure": opts.pure = true; break;
       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
       case "--out-dir": opts.outDir = resolve(next()); break;
@@ -400,6 +403,7 @@ function timestamp() {
 
 function buildArgv(opts, version) {
   const argv = ["run", "--format", "json"];
+  if (opts.standalone) argv.push("--standalone");
   if (opts.pure) argv.push("--pure");
   // Resume continues an existing session; --session pins a specific id, otherwise
   // --continue picks up the most recent one. OpenCode selects the agent for each
@@ -738,6 +742,9 @@ function main() {
   // value — on 2.x there is no --variant flag to fall back to.
   if (opts.variant && !opts.model && opencodeJoinsVariant(probe.version)) {
     fail("--variant needs --model on opencode 2.x: the variant joins the model value as provider/model#variant");
+  }
+  if (opts.standalone && !opencodeJoinsVariant(probe.version)) {
+    fail("--standalone requires OpenCode 2.x");
   }
   // 2.x dropped --pure from `opencode run` (same version gate as the variant dial).
   if (opts.pure && opencodeJoinsVariant(probe.version)) {

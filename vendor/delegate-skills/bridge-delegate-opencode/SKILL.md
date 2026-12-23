@@ -1,17 +1,20 @@
 ---
 name: bridge-delegate-opencode
-description: Execute one bounded sequential Light task with managed OpenCode through Agent MCP Bridge. Use after bridge-plan selects OpenCode; preserves bridge locks, scope, isolation, cancellation and reviewed integration.
+description: "Execute bounded Bridge Direct or Bridge Queue tasks with managed OpenCode ONLY when the user explicitly requests Agent MCP Bridge. Use after bridge-plan selects OpenCode; do not use for ordinary OpenCode delegation (use opencode-delegate instead)."
 license: MIT
 metadata:
   version: "1.0.0"
 ---
 
-# Managed OpenCode Light delegate
+# Managed OpenCode Bridge delegate
 
 Adapted from the reviewed delegate-skills brief/report workflow. Use the registered
-`run_opencode_agent` MCP tool with `executionMode: "light"`; do not launch relay.mjs.
-This path uses the tested native Windows OpenCode 1.18.32 lane, managed profiles and
-permissions. Other major versions require compatibility evidence, not a silent fallback.
+`run_opencode_agent` (Bridge Direct) or `enqueue_opencode_job` (Bridge Queue) MCP tool;
+do not launch relay.mjs.
+The primary candidate is Windows + Codex + native OpenCode 2.4.2 pure, with managed
+profiles and permissions. V1 1.18.32 and V2 Gemini 2.2.2 are separate compatibility
+paths. Check the configured executable/version; qualification does not transfer to a
+new binary, plugin profile or provider merely because it is installed.
 
 Provide one task: goal/observable acceptance, input/predecessor decisions, owned files,
 forbidden paths, invariants/resources, actual check commands with executor, stop/report
@@ -25,7 +28,8 @@ Follow [coordination](../references/coordination.md) and
 follow-ups use `continueWorktree` with a delta brief: this preserves files, not session
 memory. The bridge does not resume the last global agent session.
 
-Keep the MCP request pending. Cancellation/disconnect uses the owned process supervisor;
+Bridge Direct keeps the MCP request pending. Bridge Queue returns a job ID; save it and
+inspect its result on a later turn without redispatching. Cancellation/disconnect uses the owned process supervisor;
 confirm termination/quarantine before takeover. Fetch the exact Run id using
 `get_opencode_job`, inspect preserved partial work and actual failure/permission/model
 evidence; an exit zero alone is not success. Review source/tests and real check receipts.

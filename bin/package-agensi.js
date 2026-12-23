@@ -72,8 +72,9 @@ export async function collectSubmission({ root = ROOT } = {}) {
   const prefix = "skills/bridge-delegation/";
   for (const [name, content] of sources) if (name.startsWith(prefix)) files.set(name.slice(prefix.length), content);
   const library = await renderSkills({ root, delegates: Object.keys(DELEGATE_SKILLS),
-    standaloneDelegates: selectStandaloneDelegates("all") });
+    libraryOnly: true, standaloneDelegates: selectStandaloneDelegates("all") });
   for (const [name, content] of library) files.set(`library/${name}`, content);
+  files.set("SKILL.md", files.get("SKILL.md") + "\n" + sources.get("skills/references/background.md"));
   files.set("references/catalog.md", catalog());
   files.set("LICENSE", await regularText(root, "LICENSE"));
   for (const name of ["LICENSE", "NOTICE.md", "UPSTREAM-NOTICE.md"]) {

@@ -15,22 +15,21 @@ integrates branch outputs and verifies the combined state before a dependent DAG
 | Mode | Good fit | Execution and review |
 | --- | --- | --- |
 | Direct | Small/simple work with costly handoff; coupled/full-context work; sensitive/critical/high-impact implementation | Orchestrator implements directly and owns integration. |
-| Managed Light | One eligible bounded task, medium or difficult, with worthwhile delegation benefit | One sequential `run_opencode_agent` call with `executionMode: "light"`; managed OpenCode or explicitly enabled Codex. |
-| Managed Parallel | Eligible deliverables with compatible, disjoint file/resource ownership | Validate the delegation plan, then use `run_opencode_parallel`; inspect individual results and combined behavior. |
-| Durable Queue / Pipeline | Eligible jobs requiring scheduling, persisted state or staged completion | Use the registered queue/pipeline schemas and their actual final gates. The orchestrator owns cross-stage dependencies. |
-| Independent delegate | An eligible task with a user-selected original CLI workflow | Use its unchanged locally installed relay/helper and review procedure in an exclusive approved workspace. |
+| Simple standalone delegate (default when Bridge is not named) | Ordinary delegation requests ("delegate to OpenCode/Codex/AGY", or naming `*-delegate`) | Use the locally installed `*-delegate` relay or `delegate_submit` directly in an approved workspace; no Bridge tools, locks, worktrees or receipts. |
+| Bridge Direct (explicit Bridge request — wait now) | One bounded task (`run_opencode_agent`) or disjoint parallel deliverables (`validate_delegation_plan` + `run_opencode_parallel`) | Writers use isolated git worktrees, Scope Contracts and reviewed `previewReceipt` integration. |
+| Bridge Queue (explicit Bridge request — background SQLite) | Long, background, or retryable jobs needing persisted SQLite state | Use `enqueue_opencode_job` and track with `list_opencode_jobs` / `get_opencode_job` / `cancel_opencode_job`. |
 
 ## Managed worker choices
 
 - **OpenCode:** managed profiles and the common Bridge executor. Use
-  [the OpenCode guide](../library/bridge-delegate-opencode/SKILL.md) for Light.
+  [the OpenCode guide](../library/bridge-delegate-opencode/SKILL.md).
 - **Codex:** optional external runner, explicitly enabled and model-allowlisted. Use
-  [the Codex guide](../library/bridge-delegate-codex/SKILL.md) for Light requirements.
+  [the Codex guide](../library/bridge-delegate-codex/SKILL.md).
 - **Pi:** optional, explicitly accepted unsandboxed-worktree file-editing route. Use
-  [the Pi guide](../library/bridge-delegate-pi/SKILL.md); Pi is not a Light worker.
+  [the Pi guide](../library/bridge-delegate-pi/SKILL.md).
 
-A Claude Code or Cursor MCP client can coordinate Bridge work without being an included
-managed Claude/Cursor worker. Independent Claude/Cursor delegate Skills are separate routes.
+An Antigravity Desktop, Claude Code or Cursor MCP client coordinates Bridge work without being a
+managed worker. Independent delegate Skills are separate routes.
 
 ## Independent worker choices
 

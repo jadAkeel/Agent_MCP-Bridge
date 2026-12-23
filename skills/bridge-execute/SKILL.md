@@ -1,6 +1,6 @@
 ---
 name: bridge-execute
-description: Execute an approved bridge plan with bounded worker ownership, concise context, check reuse, progress, recovery, source review and controlled integration. Use for pending authorized work; do not redo planning automatically.
+description: "Execute an approved managed Bridge plan with bounded worker ownership, concise context, check reuse, progress, recovery, source review and controlled integration. Use ONLY for explicitly requested Bridge work; do not use for simple standalone *-delegate tasks."
 metadata:
   version: "1.0.0"
 ---
@@ -27,8 +27,7 @@ review the shared foundation before branching; the orchestrator combines predece
 outputs, resolves conflicts and verifies the integrated result before the next DAG stage.
 Keep required independent review; workers' success reports alone never release a stage.
 
-1. Confirm the assignment classification: project-linked subtasks use the documented
-   project DAG even for one worker; truly standalone work uses its brief/result record.
+1. Use the documented DAG when requested or required. Otherwise coordinate independent work with briefs and run IDs.
    For DAG work, select ready tasks from that record; honor predecessor edges and claim
    tasks using the required tracker before dispatch. When Beads is required, the coordinator
    is its only writer and records the real job/run ID there. Keep each task open until
@@ -39,10 +38,11 @@ Keep required independent review; workers' success reports alone never release a
    shared resources, actual commands and check owners, stop conditions and report contract.
    Point to relevant source rather than transferring the whole chat/manual. Workers must
    preserve others' edits and must not commit, publish or recursively delegate.
-2. Direct execution follows project rules. Light is one sequential `run_opencode_agent`
-   with `executionMode: "light"`; managed writers require worktree isolation, explicit
-   locks, allowed edits and a write Scope Contract. Parallel execution uses the existing
-   validated parallel tool, strict locks and disjoint resources. Retained sequential
+2. Direct execution follows project rules. **Bridge Direct** runs one bounded `run_opencode_agent`
+   call (or `validate_delegation_plan` then `run_opencode_parallel` for independent tasks with
+   strict locks and disjoint resources); **Bridge Queue** runs background or retryable jobs in
+   SQLite via `enqueue_opencode_job`. Managed writers always require worktree isolation, explicit
+   locks, allowed edits and a write Scope Contract. Retained sequential
    `continueWorktree` preserves FILES, not session memory; carry decisions explicitly.
    An explicitly selected independent `*-delegate` instead follows its original relay
    and review procedure in an exclusive approved workspace. Bridge tools do not supervise

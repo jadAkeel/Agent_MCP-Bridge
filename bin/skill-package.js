@@ -16,7 +16,7 @@ export const STANDALONE_DELEGATE_SKILLS = Object.freeze(Object.fromEntries([
 export const STANDALONE_SUPPORT_SKILLS = Object.freeze(["delegate-setup", "codex-background"]);
 export const STANDALONE_SKILLS = Object.freeze({ ...STANDALONE_DELEGATE_SKILLS,
   ...Object.fromEntries(STANDALONE_SUPPORT_SKILLS.map(name => [name, name])) });
-export const SKILL_PACKAGE_VERSION = "1.2.0";
+export const SKILL_PACKAGE_VERSION = "1.4.0";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const hashContent = content => createHash("sha256").update(content).digest("hex");
 
@@ -59,7 +59,9 @@ export async function verifySkillPackage(root = ROOT) {
   return sources;
 }
 
-export async function renderSkills({ root = ROOT, delegates = ["opencode"], standaloneDelegates = [], verify = true } = {}) {
+export const BACKGROUND_GUIDANCE = "\n\nApply [background execution and collection](references/background.md) when preparing briefs or running work. Pass the relevant instructions to the worker within the selected route and permission limits.\n";
+
+export async function renderSkills({ root = ROOT, delegates = ["opencode"], standaloneDelegates = [], verify = true, libraryOnly = false } = {}) {
   if (!Array.isArray(delegates) || delegates.some(name => !Object.hasOwn(DELEGATE_SKILLS, name))) throw new Error("Supported delegates: opencode, codex, pi only.");
   if (!Array.isArray(standaloneDelegates) || standaloneDelegates.some(name => !Object.hasOwn(STANDALONE_SKILLS, name))) throw new Error("Unsupported standalone delegate selection.");
   const sources = verify ? await verifySkillPackage(root) : await skillPackageSources(root);
@@ -96,6 +98,18 @@ export async function renderSkills({ root = ROOT, delegates = ["opencode"], stan
     if (!count || !sources.get(`${prefix}SKILL.md`)?.startsWith(`---\nname: ${name}\n`)) throw new Error(`Missing original standalone skill: ${name}`);
     rendered.set(`${name}/LICENSE`, sources.get("vendor/delegate-skills/LICENSE"));
     rendered.set(`${name}/NOTICE.md`, sources.get("vendor/delegate-skills/UPSTREAM-NOTICE.md"));
+  }
+  // The short entry point needs codex-background's scripts, so it ships with them.
+  if (standaloneDelegates.includes("codex-background")) rendered.set("delegate/SKILL.md", sources.get("skills/delegate/SKILL.md"));
+  if (libraryOnly) return rendered;
+  // A single portable brief for all selected workers. Preserve vendored sources,
+  // scripts and role-specific restrictions. No extra service or provider setup.
+  for (const [file, content] of rendered) {
+    if (!file.endsWith("/SKILL.md")) continue;
+    const name = file.split("/")[0];
+    if (["bridge-learn", "delegate-setup", "delegate"].includes(name)) continue;
+    rendered.set(name + "/references/background.md", sources.get("skills/references/background.md"));
+    rendered.set(file, content + BACKGROUND_GUIDANCE);
   }
   return rendered;
 }

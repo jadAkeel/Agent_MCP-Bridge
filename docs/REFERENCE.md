@@ -19,20 +19,24 @@ Codex = final authority
 
 Every write job must have an explicit Scope Contract. Locks are not the primary safety system; they only prevent obvious MCP-managed collisions before execution. The actual result is enforced by changed-file validation.
 
-## Three Workflow Levels
+## Current execution modes and compatibility
 
-| Task type | Tool | Lock | Queue | Worktree | Pipeline |
-| --- | --- | --- | --- | --- | --- |
-| Read-only review | `run_opencode_agent` reviewer/planner/tester/architect | shared consistency lease | no | no | no |
-| Single small write | `validate_delegation_plan` + `run_opencode_agent` builder/debugger | simple | no | optional | no |
-| Single risky write | validate + builder/debugger + reviewer/tester | simple | optional | recommended | no |
-| Parallel independent writes | pipeline + queue | strict | yes | yes | yes |
-| Shared-file change | serial builder/debugger | simple | optional | recommended | no/optional |
-| Large feature | pipeline | strict | yes | yes | yes |
+| Route | Entry point | Execution |
+| --- | --- | --- |
+| Standalone delegation | Selected `*-delegate` skill and its relay | Separate from Bridge controls; default when Bridge was not named |
+| Bridge Direct | `run_opencode_agent`; independent batches use `validate_delegation_plan` + `run_opencode_parallel` | Synchronous; managed writer worktrees, scopes/locks and reviewed integration |
+| Bridge Queue | `enqueue_opencode_job`; monitor with `get_opencode_job` | SQLite-backed asynchronous jobs; scopes/locks, retry/cancellation and reviewed writer integration |
 
-Use the simplest level that fits the task. Pipelines are advanced-only and are rejected when too small.
+The advertised catalogue has 18 Direct/Queue tools. Ten legacy lock, sanitized-workspace
+and pipeline tools remain registered for compatibility but are hidden from `tools/list`.
+The legacy `executionMode: "light"` field remains validated without being advertised.
+Existing retained work and durable pipeline records must still be handled by their
+matching APIs; hiding an API does not remove its state or its validation.
 
-Daily mode is intentionally shorter: keep tiny work in Codex, use one direct read-only agent for a second opinion, and use one direct `builder` or `debugger` for a bounded write. Add queue, pipeline, reviewer, or tester stages only when concurrency or task risk justifies them. OpenCode contractor mode remains explicit opt-in.
+Keep small/coupled work with the coordinator. Use Bridge only when explicitly requested,
+and retain combined verification before dependent tasks. See [ONBOARDING](ONBOARDING.md)
+for the Windows/Codex path: V2 pure exactly 2.4.2; V1 1.18.32 and V2 Gemini 2.2.2
+remain independent compatibility targets. A health check is not provider acceptance.
 
 ## Scope Contract
 

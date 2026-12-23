@@ -7,10 +7,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { LoggingMessageNotificationSchema } from "@modelcontextprotocol/sdk/types.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { installToolsListAdvertisement, transformToolsList } from "../lib/tools-list-advertisement.js";
+import { HIDDEN_LEGACY_TOOLS, installToolsListAdvertisement, transformToolsList } from "../lib/tools-list-advertisement.js";
 import { finishSkips } from "./skip-gate.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -31,6 +32,8 @@ function fixtureEnv(name) {
   return { ...env, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "false", CODEX_OPENCODE_SYNC_MANAGED_RUNTIME: "false",
     CODEX_OPENCODE_LOG_LEVEL: "off", CODEX_OPENCODE_OPS_LOG: "off", CODEX_OPENCODE_OPENCODE_LOG_PATH: "off",
     CODEX_OPENCODE_WORKTREE_MODE: "off", CODEX_OPENCODE_QUEUE_MODE: "sqlite",
+    // The host's free memory must not hold the fixture job: macOS runners report very little.
+    CODEX_OPENCODE_MIN_FREE_MEMORY_MB: "0",
     // Pure startup only checks the empty inherited config. No test may run a provider payload.
     CODEX_OPENCODE_EXECUTABLE: path.join(base, "disabled-opencode-fixture") };
 }
@@ -60,27 +63,31 @@ let advertised, advertisedTools;
 // Fixed ceilings stop one tool from silently regaining a duplicated job schema or long descriptions.
 const TOOL_BUDGETS = {
   run_opencode_agent: 4100, enqueue_opencode_job: 4900, run_opencode_parallel: 750,
-  validate_delegation_plan: 450, create_multi_agent_pipeline: 4700,
+  validate_delegation_plan: 450,
   integrate_opencode_worktree: 2900, integrate_opencode_worktrees: 3200,
   set_opencode_concurrency: 1600, requeue_opencode_job: 950, resolve_integration_quarantine: 1000,
-  pause_opencode_provider: 850, acquire_agent_lock: 850, get_opencode_job: 700,
-  verify_sanitized_workspace: 750, list_opencode_jobs: 750, finalize_multi_agent_pipeline: 650,
-  get_opencode_bridge_status: 600, list_multi_agent_pipelines: 600, abandon_multi_agent_pipeline: 550,
-  inspect_opencode_queue_recovery: 550, resume_opencode_provider: 400, release_agent_lock: 500,
-  cancel_opencode_job: 450, diagnose_opencode_bridge: 350, run_multi_agent_pipeline: 350,
-  get_multi_agent_pipeline: 350, list_agent_locks: 300, list_opencode_agents: 250,
+  pause_opencode_provider: 850, get_opencode_job: 700,
+  list_opencode_jobs: 750,
+  get_opencode_bridge_status: 600,
+  inspect_opencode_queue_recovery: 550, resume_opencode_provider: 400,
+  cancel_opencode_job: 450, diagnose_opencode_bridge: 350,
+  list_opencode_agents: 250,
 };
 
-test("a real MCP client receives every tool within the 33,000-byte list budget", async () => {
+test("a real MCP client receives only the 18 Direct and Queue tools within a 23,000-byte list budget", async () => {
   await client.connect(transport, { timeout: 60_000 });
   advertised = await client.listTools(undefined, { timeout: 60_000 });
   advertisedTools = new Map(advertised.tools.map(tool => [tool.name, tool]));
-  assert.equal(advertised.tools.length, 28);
-  assert.deepEqual([...advertisedTools.keys()].sort(), [...originalTools.keys()].sort());
+  assert.equal(advertised.tools.length, 18);
+  for (const hidden of HIDDEN_LEGACY_TOOLS) assert.equal(advertisedTools.has(hidden), false, `${hidden} should stay hidden`);
+  assert.deepEqual(
+    [...advertisedTools.keys()].sort(),
+    [...originalTools.keys()].filter(name => !HIDDEN_LEGACY_TOOLS.includes(name)).sort(),
+  );
   assert.deepEqual(advertised, JSON.parse(JSON.stringify(transformToolsList(original))));
   const before = bytes(original), after = bytes(advertised);
   console.log(`tools/list bytes: before=${before} after=${after} saved=${before - after} tools=${advertised.tools.length}`);
-  assert.ok(after <= 33_000, `tools/list grew to ${after} bytes (budget 33000)`);
+  assert.ok(after <= 23_000, `tools/list grew to ${after} bytes (budget 23000)`);
   assert.ok(after < before, "the advertisement actually reduces serialized bytes");
 });
 
@@ -94,8 +101,9 @@ test("every advertised tool stays within its own fixed byte budget", () => {
 });
 
 test("the transformer clones its input and preserves protocol metadata and non-default execution", () => {
+  const visibleSample = original.tools.find(tool => !HIDDEN_LEGACY_TOOLS.includes(tool.name));
   const result = { nextCursor: "fixture-cursor", _meta: { fixture: "kept" }, tools: [
-    { ...original.tools[0], annotations: { readOnlyHint: true }, outputSchema: { type: "object", properties: { ok: { type: "boolean" } } },
+    { ...visibleSample, annotations: { readOnlyHint: true }, outputSchema: { type: "object", properties: { ok: { type: "boolean" } } },
       _meta: { fixture: "tool-meta" }, execution: { taskSupport: "optional" } },
   ] };
   const before = structuredClone(result);
@@ -178,12 +186,12 @@ test("remaining advertised fields retain their nested constraints; repeated jobs
   }
 });
 
-test("B-213: delegation fields, full detail and contractor discovery stay advertised on each relevant tool", () => {
+test("B-213: delegation fields and full detail stay advertised while executionMode and contractor options stay hidden", () => {
   const jobFields = ["agent", "task", "cwd", "write", "lockMode", "lockedPaths", "allowedEdits", "validationCommand", "scopeContract", "codexProfile"];
   const scopeFields = ["mode", "read", "write", "allowedEdits", "forbidden", "validationCommand"];
-  for (const name of ["run_opencode_agent", "enqueue_opencode_job", "create_multi_agent_pipeline"]) {
+  for (const name of ["run_opencode_agent", "enqueue_opencode_job"]) {
     const tool = advertisedTools.get(name);
-    const schema = name === "create_multi_agent_pipeline" ? tool.inputSchema.properties.jobs.items : tool.inputSchema;
+    const schema = tool.inputSchema;
     for (const field of jobFields) assert.ok(Object.hasOwn(schema.properties, field), `${name} lost ${field}`);
     for (const field of scopeFields) assert.ok(Object.hasOwn(schema.properties.scopeContract.properties, field), `${name} lost scopeContract.${field}`);
   }
@@ -193,8 +201,8 @@ test("B-213: delegation fields, full detail and contractor discovery stay advert
   }
   for (const name of ["run_opencode_agent", "enqueue_opencode_job"]) {
     const tool = advertisedTools.get(name);
-    assert.match(tool.description, /contractor mode.*docs\/REFERENCE\.md/i);
-    for (const field of ["orchestratorMode", "userAuthorizedOrchestrator", "contractorAuthorizationToken"]) assert.equal(Object.hasOwn(tool.inputSchema.properties, field), false);
+    assert.doesNotMatch(tool.description, /contractor mode/i);
+    for (const field of ["executionMode", "orchestratorMode", "userAuthorizedOrchestrator", "contractorAuthorizationToken"]) assert.equal(Object.hasOwn(tool.inputSchema.properties, field), false);
   }
   for (const name of ["get_opencode_job", ...(advertisedTools.get("run_opencode_agent").inputSchema.properties.detail ? ["run_opencode_agent"] : [])]) {
     assert.match(advertisedTools.get(name).inputSchema.properties.detail.description, /full.*bridge preamble/i);
@@ -209,25 +217,21 @@ test("B-213: delegation fields, full detail and contractor discovery stay advert
     `combined run_opencode_agent has less than 150 bytes of headroom: ${bytes(combinedTool)}`);
 });
 
-test("every tool retains its positive advertised field inventory", () => {
+test("every advertised tool retains its positive advertised field inventory", () => {
   const expected = {
     run_opencode_agent: ["agent", "task", "cwd", "write", "lockMode", "lockedPaths", "allowedEdits", "validationCommand", "scopeContract"],
     enqueue_opencode_job: ["agent", "task", "cwd", "write", "lockMode", "lockedPaths", "allowedEdits", "validationCommand", "scopeContract", "models", "maxAttempts", "autoIntegrate", "idempotencyKey"],
     run_opencode_parallel: ["jobs", "detail"], validate_delegation_plan: ["jobs"],
-    create_multi_agent_pipeline: ["cwd", "jobs", "reviewerJob", "testerJob"],
     integrate_opencode_worktree: ["cwd", "worktreePath", "branch", "allowedEdits", "validationCommand", "dryRun", "reviewed", "previewReceipt"],
     integrate_opencode_worktrees: ["cwd", "items", "validationCommand", "dryRun", "reviewed", "previewReceipt"],
     set_opencode_concurrency: ["providerLimit", "providerLimits", "queueParallelLimit", "globalWorkerLimit", "reset"],
     requeue_opencode_job: ["cwd", "jobId", "model", "timeoutMs"], resolve_integration_quarantine: ["cwd", "operationId", "mode", "reason", "confirmation"],
     pause_opencode_provider: ["provider", "until", "minutes", "reason"], resume_opencode_provider: ["provider"],
-    acquire_agent_lock: ["cwd", "paths", "lockType"], release_agent_lock: ["cwd", "lockId", "token"],
     get_opencode_job: ["cwd", "jobId", "detail"], list_opencode_jobs: ["cwd", "status", "detail", "limit"],
-    verify_sanitized_workspace: ["contract", "phase"], get_opencode_bridge_status: ["cwd", "deep"],
-    finalize_multi_agent_pipeline: ["cwd", "pipelineId", "skipReviewers", "dryRun"],
-    list_multi_agent_pipelines: ["cwd", "status", "limit"], abandon_multi_agent_pipeline: ["cwd", "pipelineId", "confirmation", "reason"],
+    get_opencode_bridge_status: ["cwd", "deep"],
     inspect_opencode_queue_recovery: ["cwd", "reconcileExpired"], cancel_opencode_job: ["cwd", "jobId"],
-    diagnose_opencode_bridge: ["cwd"], run_multi_agent_pipeline: ["cwd", "pipelineId"], get_multi_agent_pipeline: ["cwd", "pipelineId"],
-    list_agent_locks: ["cwd"], list_opencode_agents: ["cwd"],
+    diagnose_opencode_bridge: ["cwd"],
+    list_opencode_agents: ["cwd"],
   };
   assert.deepEqual(Object.keys(expected).sort(), [...advertisedTools.keys()].sort());
   for (const [name, fields] of Object.entries(expected)) for (const field of fields)
@@ -307,10 +311,8 @@ test("single-job plan preflight retains its existing lock-only treatment of queu
   }
 });
 
-test("pipeline continuation fields are hidden but remain parsed and explicitly refused", () => {
-  const properties = advertisedTools.get("create_multi_agent_pipeline").inputSchema.properties;
-  for (const schema of [properties.jobs.items, properties.reviewerJob, properties.testerJob])
-    assert.equal(Object.hasOwn(schema.properties, "continueWorktree"), false);
+test("legacy pipeline tools stay hidden from tools/list while internal call validation remains intact", () => {
+  assert.equal(advertisedTools.has("create_multi_agent_pipeline"), false);
   for (const extra of [
     { jobs: [{ ...readJob, continueWorktree: path.join(scratch, "retained-worktree") }] },
     { reviewerJob: { agent: "reviewer", task: "Review.", continueWorktree: path.join(scratch, "retained-worktree") } },
@@ -352,6 +354,34 @@ test("real MCP calls still reject unknown nested scope and echoed receipt fields
     assert.match(textOf(response), /errorType: invalid_tool_arguments/);
     assert.match(textOf(response), /suggestedFix:.*tools\/list.*retry/);
   }
+});
+
+test("an unavailable agent produces a durable failure that signals once and remains retrievable by the same key", async () => {
+  const notices = [];
+  const ready = Promise.withResolvers();
+  client.setNotificationHandler(LoggingMessageNotificationSchema, ({ params }) => {
+    if (params.logger !== "bridge.queue") return;
+    notices.push(params.data);
+    ready.resolve(params.data);
+  });
+  await client.setLoggingLevel("info");
+  const submit = () => client.callTool({ name: "enqueue_opencode_job",
+    arguments: { ...readJob, dryRun: true, idempotencyKey: "signal-once" } });
+  const first = textOf(await submit());
+  const jobId = /^Job ID: (.+)$/m.exec(first)?.[1];
+  assert.ok(jobId, first);
+  let timer;
+  try {
+    const terminal = await Promise.race([ready.promise, new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error("No terminal event for " + jobId)), 15000);
+    })]);
+    const result = textOf(await client.callTool({ name: "get_opencode_job", arguments: { jobId, cwd: scratch } }));
+    assert.deepEqual(terminal, { jobId, status: "failed", retryPending: false }, result);
+    assert.match(result, /agent_routing_error/);
+    const repeated = textOf(await submit());
+    assert.ok(repeated.includes(jobId) && repeated.includes("Deduplicated: yes"), repeated);
+    assert.deepEqual(notices, [terminal]);
+  } finally { clearTimeout(timer); }
 });
 
 let failed = 0;

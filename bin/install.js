@@ -28,7 +28,7 @@ async function install(argv, dependencies) {
   let selected = argv.filter(arg => arg !== "--interactive");
   let options = parseArguments([...selected, "--skills"]);
   if (options.help) {
-    log("Usage: node bin/install.js [--interactive | --yes] [--dry-run] [--client auto|codex|claude|both|cursor|all|<client-list>] [--workers opencode,codex,pi] [--pi-safety deny|unsandboxed-worktree] [--delegates opencode,codex,pi|none] [--standalone-delegates all|<keys>|none] [--host-home <home>] [--claude-home <config-dir>] [--cursor-home <dir>] [--cursor-config <file>] [--codex-home <dir>] [--claude-config <file>] [--runtime-dir <dir>] [--state-dir <dir>] [--profile pure|gemini] [--opencode-executable <absolute-native-path>]. List skills: node bin/skill-package.js --list");
+    log("Usage: node bin/install.js [--interactive | --yes] [--dry-run] [--client auto|codex|claude|both|cursor|antigravity|agy|all|<client-list>] [--workers opencode,codex,pi] [--pi-safety deny|unsandboxed-worktree] [--delegates opencode,codex,pi|none] [--standalone-delegates all|<keys>|none] [--host-home <home>] [--claude-home <config-dir>] [--cursor-home <dir>] [--cursor-config <file>] [--antigravity-home <dir>] [--antigravity-config <file>] [--codex-home <dir>] [--claude-config <file>] [--runtime-dir <dir>] [--state-dir <dir>] [--profile pure|gemini] [--opencode-executable <absolute-native-path>]. List skills: node bin/skill-package.js --list");
     return 0;
   }
   const platform = dependencies.platform || process.platform;
@@ -41,8 +41,10 @@ async function install(argv, dependencies) {
   if (interactive) {
     if (!terminal && !dependencies.hasAsk) throw new Error("Interactive installation needs a terminal; use --yes with explicit selection flags for unattended setup.");
     selected = await chooseInstallArguments(selected, { ask: dependencies.ask, log });
-    options = parseArguments([...selected, "--skills"]);
+  } else if (!selected.includes("--standalone-delegates")) {
+    selected = [...selected, "--standalone-delegates", "all"];
   }
+  options = parseArguments([...selected, "--skills"]);
   const { verifySkillPackage } = await import("./skill-package.js");
   await verifySkillPackage();
   // Dry-run probes versions, not credentials. This is the one preflight used by apply too.
@@ -50,12 +52,13 @@ async function install(argv, dependencies) {
   const checked = preflight(probeOptions, { ...dependencies, env: dependencies.env || process.env, log });
   if (!checked.ok) return 1;
   log(`Installation plan: lockfile dependencies in ${ROOT}; canonical MCP entry ${options.configPath}; runtime ${options.runtimeDir}; state/manifest ${options.stateDir}; selected ${options.client} host skills under ${options.hostHome} / ${options.claudeHome}; delegates ${options.delegates.join(", ") || "none"}. No global CLI upgrade or provider task.`);
-  log(`Orchestrator(s): ${options.client}; worker selections: ${options.workers.join(", ")}; Cursor config: ${checked.clients.cursor ? options.cursorConfigPath : "not selected"}. Pi safety: ${options.piSafety}. Models/auth are not configured by installation.`);
+  log(`Orchestrator(s): ${options.client}; worker selections: ${options.workers.join(", ")}; Cursor config: ${checked.clients.cursor ? options.cursorConfigPath : "not selected"}; Antigravity config: ${checked.clients.antigravity ? options.antigravityConfigPath : "not selected"}. Pi safety: ${options.piSafety}. Models/auth are not configured by installation.`);
   if (options.standaloneDelegates.length) log(`Independent upstream skills selected: ${options.standaloneDelegates.join(", ")}. Files only; no CLI installation/auth, fleet changes or background-MCP bootstrap. These are not protected bridge runners.`);
   const { installedDependencyMismatches } = await import("./release-gate.js");
   const needsDependencies = (await (dependencies.dependencyMismatches || installedDependencyMismatches)()).length > 0;
   if (needsDependencies) log("Dependencies: npm ci --ignore-scripts --no-audit --no-fund (pinned package-lock.json).");
   if (options.dryRun) {
+    log("Preview only. After reviewing these changes, use --interactive or --yes with the same client/profile/executable selection. Provider sign-in and a first model job are separate steps.");
     if (needsDependencies) { log("Dry-run: dependency installation is pending; exact runtime/config diffs require installed dependencies. No files changed."); return 0; }
     return runSetup(options, { ...dependencies, checked });
   }
