@@ -6,6 +6,14 @@ Suppose one worker updates a parser while another writes tests. Each gets a list
 
 [Quick start](#quick-start) · [Installation](#install) · [Integration guide](docs/USER_GUIDE.md#9-reviewing-and-integrating-changes) · [CI results](https://github.com/jadAkeel/Agent_MCP-Bridge/actions/workflows/ci.yml)
 
+## Just want to delegate one task?
+
+Ask Codex or Claude Code to "delegate this to Antigravity" or "ask OpenCode to implement this in the background".
+The worker runs in your existing workspace, you keep talking, and the orchestrator reviews and reports when it
+finishes. No worktree, queue or Bridge setup is involved. Start with [Simple delegation](docs/DELEGATION.md).
+
+The rest of this page covers the managed Bridge, for isolated and parallel work.
+
 ## How a change moves through the bridge
 
 1. **Set the scope.** The client names the files the worker can change, protected paths and the validation command. The [scope checks](lib/scope-contract.js) reject edits outside the contract.
@@ -94,8 +102,8 @@ node bin/install.js --yes --standalone-delegates none
 node bin/skill-package.js --list
 ```
 
-`all` adds 18 standalone CLI delegate skills plus `delegate-setup` and `codex-background`
-(including `delegate_submit` and `delegate_result` for OpenCode background submission), pinned under MIT. Their relays run independently: they do **not** inherit
+`all` adds 18 standalone CLI delegate skills plus `delegate-setup`, `codex-background` (background submission for
+every worker) and the short [`delegate`](docs/DELEGATION.md) entry point. The vendored skills are pinned under MIT. Their relays run independently: they do **not** inherit
 bridge locks, scope enforcement, worktrees or integration receipts. Setup copies files;
 it does not configure a fleet, bootstrap another MCP server, install/authenticate these
 CLIs or run a provider task. Read the selected skill's own platform/permission caveats.

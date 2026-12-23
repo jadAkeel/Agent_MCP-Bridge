@@ -16,7 +16,7 @@ export const STANDALONE_DELEGATE_SKILLS = Object.freeze(Object.fromEntries([
 export const STANDALONE_SUPPORT_SKILLS = Object.freeze(["delegate-setup", "codex-background"]);
 export const STANDALONE_SKILLS = Object.freeze({ ...STANDALONE_DELEGATE_SKILLS,
   ...Object.fromEntries(STANDALONE_SUPPORT_SKILLS.map(name => [name, name])) });
-export const SKILL_PACKAGE_VERSION = "1.3.0";
+export const SKILL_PACKAGE_VERSION = "1.4.0";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const hashContent = content => createHash("sha256").update(content).digest("hex");
 
@@ -99,13 +99,15 @@ export async function renderSkills({ root = ROOT, delegates = ["opencode"], stan
     rendered.set(`${name}/LICENSE`, sources.get("vendor/delegate-skills/LICENSE"));
     rendered.set(`${name}/NOTICE.md`, sources.get("vendor/delegate-skills/UPSTREAM-NOTICE.md"));
   }
+  // The short entry point needs codex-background's scripts, so it ships with them.
+  if (standaloneDelegates.includes("codex-background")) rendered.set("delegate/SKILL.md", sources.get("skills/delegate/SKILL.md"));
   if (libraryOnly) return rendered;
   // A single portable brief for all selected workers. Preserve vendored sources,
   // scripts and role-specific restrictions. No extra service or provider setup.
   for (const [file, content] of rendered) {
     if (!file.endsWith("/SKILL.md")) continue;
     const name = file.split("/")[0];
-    if (["bridge-learn", "delegate-setup"].includes(name)) continue;
+    if (["bridge-learn", "delegate-setup", "delegate"].includes(name)) continue;
     rendered.set(name + "/references/background.md", sources.get("skills/references/background.md"));
     rendered.set(file, content + BACKGROUND_GUIDANCE);
   }

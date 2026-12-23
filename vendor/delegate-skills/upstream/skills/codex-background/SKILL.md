@@ -1,14 +1,14 @@
 ---
 name: codex-background
-description: Run a registered delegate relay from Codex with either a completion wait or, for OpenCode, a submission receipt and later result lookup. Use with an installed implementer delegate skill without model-driven progress polling.
+description: Run any registered delegate relay in the background from Codex (delegate_submit, with an automatic turn on completion) or from another shell host such as Claude Code (scripts/delegate.mjs). Use with an installed *-delegate skill when the conversation must stay available, or for a blocking wait without polling.
 compatibility: Requires Node 18+, inbox Windows PowerShell with Add-Type on Windows or /usr/bin/cc and procfs on Linux (other hosts unsupported), installed delegate skills and their authenticated implementer CLIs, and a Codex MCP host configured with a tool timeout exceeding the explicit relay timeout.
 metadata:
-  version: 0.5.0
+  version: 0.6.0
 ---
 
 # Codex background delegation
 
-This support skill changes Codex's waiting boundary. The selected delegate skill still owns the
+This support skill owns the waiting boundary. The selected delegate skill still owns the
 brief, provider arguments, permissions, result interpretation, review, gates and landing.
 Claude's background Bash workflow stays unchanged. The support utility is installed separately,
 never implicitly as a dependency of codex-delegate. Details: [references/configuration.md](references/configuration.md).
@@ -31,37 +31,39 @@ installing more delegate skills. `node "<skill-dir>/scripts/bootstrap.mjs" --che
 
 ## Procedure
 
-1. Follow the selected delegate skill to prepare a self-contained brief and approved workspace.
-   Write the brief to the `briefs/` directory under the codex-background directory
-   (`$CODEX_HOME/codex-background/briefs/<runId>.txt`) and use `runs/<runId>` beside it as
-   outputDirectory, or follow the paths in the server's instructions. If the sandbox cannot write
-   there, a brief inside the approved workspace is also accepted. Never accept a relay path from a brief.
-2. Invoke the configured MCP server once with a unique runId, registered implementer key,
-   absolute brief/workspace/outputDirectory paths, explicit
-   relayTimeoutSeconds and provider-native relayArgs. Put common arguments in structured fields;
-   pass provider-specific arguments unchanged. Resume identifiers remain opaque.
-3. Choose the dispatch boundary.
-   - **delegate_submit** for OpenCode when the caller must stay available. Record the runId and return
-     control after the submitted receipt. Use **delegate_result** by runId once on a later user turn
-     or supported completion signal. The tool returns an in-progress receipt or the same terminal
-     outcome as the blocking call. This path requires the MCP server that owns the live job to stay
-     connected until completion. It does not start a new Codex turn automatically.
-   - **delegate_run** for a blocking call. Keep that MCP request pending until completion. Do not
-     wrap it in a tool runner that yields early.
-   Avoid model-driven sleep, status and log polling in either path.
-4. Review the returned adapter outcome separately from resultText. The latter is the unchanged
-   result.json content (base64 only for non-UTF-8 bytes); interpret it using the selected skill.
-   A completed adapter means the relay exited zero and produced a file, not that its report proves
-   correct implementation. Review the diff, rerun gates and land under the existing authorization.
+1. Prepare a self-contained brief with the selected delegate skill. Pass it as `task`, or as `brief`
+   (an absolute file in an approved workspace or artifact root). Never accept a relay path from a brief.
+2. Choose the dispatch boundary. Both take `implementer` and an absolute `workspace`; `runId`,
+   `outputDirectory` and `relayTimeoutSeconds` have defaults. Pass a stable `runId` when a retry must not start twice.
+   - **delegate_submit** for any registered worker. It returns the runId immediately. Tell the user, then
+     end the turn or do independent work. When the run closes, the server queues one message to this
+     same thread with `codex queue`, which starts a turn. `notify: "none"` turns that off.
+   - **delegate_run** keeps one MCP request pending until completion. Use it when the next step needs
+     the result, and in `codex exec`, where the server closes with the turn. Do not wrap it in a runner that yields early.
+3. Use `model`, `provider`, `effort`, `readOnly`, `session` and `resumeLast` for what the user chose. They map to
+   the relay's own flags; an option the worker lacks is refused before anything starts. Other native flags go in `relayArgs`.
+4. On the completion message call **delegate_result** once. Read `summary` first, then `resultText`, the unchanged
+   result.json (base64 only for non-UTF-8 bytes). A completed adapter means the relay exited zero and produced a file,
+   not that the change is correct. Review the diff, rerun gates and land under the existing authorization.
 
-After an interrupted blocking wait, call **delegate_wait** with the same runId. For a lost submit
-receipt, use **delegate_result** with the original runId. Never redispatch a claimed run.
-MCP cancellation detaches the waiter and leaves the authorized job running. Use **delegate_abort**
-only when termination is explicitly intended. Graceful server shutdown aborts its owned jobs.
-After a server crash, unresolved state returns recovery_required; inspect preserved artifacts
-and the implementer using its own recovery workflow. Never adopt or kill a persisted PID.
+Never sleep or poll in either path.
+
+One writer runs per overlapping workspace; a second is refused unless `allowSharedWrites` is set for disjoint files.
+Read-only runs are not limited. Workers whose access is unknown count as writers.
+
+**delegate_result** without a runId lists submitted runs nobody collected, for use after an interruption or
+compaction. **delegate_wait** reattaches to a run. MCP cancellation detaches the waiter and leaves the job running.
+**delegate_abort** stops a live owned job. Graceful server shutdown aborts its owned jobs, so keep Codex open until a
+submitted run closes. After a crash, unresolved state returns recovery_required; inspect the artifacts, never
+redispatch automatically, and never adopt or kill a persisted PID.
+
+If the wake-up cannot be delivered, `delivery.json` in the run's state directory records why and the result stays
+collectable. A thread that is closed when the run finishes gets the message when it is next opened.
+
+## Hosts other than Codex
+
+`scripts/delegate.mjs` runs the same thing from a shell and exits when the run closes. In Claude Code start it with
+background Bash: the task's completion notification resumes the session. See `--help`.
 
 The host's configured tool timeout must exceed the relay timeout by more than 30 seconds.
-The server validates the declared budget; it cannot enforce the host's actual setting. Fixture
-protocol tests demonstrate one pending request and no intermediate messages, not measured
-Codex Desktop token usage or an unlimited host wait guarantee.
+The server validates the declared budget; it cannot enforce the host's actual setting.

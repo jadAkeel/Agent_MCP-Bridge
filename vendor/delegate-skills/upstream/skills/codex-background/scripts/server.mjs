@@ -1,18 +1,23 @@
 #!/usr/bin/env node
-/** Codex host integration only. Registered relays retain all implementer behavior. */
-import { spawn } from 'node:child_process';
-import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+/** Background delegation host. Registered relays retain all implementer behavior. */
+import { spawn, spawnSync } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { finished } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { summarize } from './summary.mjs';
+import { wakeCodex } from './wake.mjs';
+import { isReadOnly, OPTION_KEYS, workerArgs } from './workers.mjs';
 
 const ID = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' };
 const COMMON_FLAGS = ['--brief', '--cd', '--out-dir', '--timeout'];
 const GRACE_MS = 15000;
 const DELIVERY_MARGIN_MS = 30000;
 const MAX_TIMER_MS = 2147483647;
+const DEFAULT_TIMEOUT_S = 3600;
+const THREAD = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 function onlyKeys(value, keys) {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error('Unexpected object fields');
@@ -34,13 +39,14 @@ function directories(values) {
   if (!Array.isArray(values) || !values.length) throw Error('Configure nonempty root arrays');
   return values.map(value => { const path = realpathSync(absolute(value)); if (!statSync(path).isDirectory()) throw Error('Configured root is not a directory'); return path; });
 }
-function readRegistry(file) {
+function readRegistry(file, settings) {
   if (!['win32', 'linux'].includes(process.platform)) throw Error('Safe ownership requires Windows or Linux; other hosts are unsupported');
   if (process.platform === 'linux' && !existsSync('/usr/bin/cc')) throw Error('Linux ownership requires the system C compiler at /usr/bin/cc');
-  if (!file) throw Error('Missing CODEX_BACKGROUND_REGISTRY: configure the codex-background MCP server registry first');
-  const source = readFileSync(absolute(file), 'utf8');
-  const registry = JSON.parse(source);
-  onlyKeys(registry, ['schema', 'hostToolTimeoutSeconds', 'stateDirectory', 'workspaceRoots', 'artifactRoots', 'relays']);
+  if (!file && !settings) throw Error('Missing CODEX_BACKGROUND_REGISTRY: configure the codex-background MCP server registry first');
+  const registry = settings ?? JSON.parse(readFileSync(absolute(file), 'utf8'));
+  onlyKeys(registry, ['schema', 'hostToolTimeoutSeconds', 'stateDirectory', 'workspaceRoots', 'artifactRoots', 'relays', 'codexCommand']);
+  const { codexCommand } = registry;
+  if (codexCommand !== undefined && (!Array.isArray(codexCommand) || !codexCommand.length || codexCommand.some(part => typeof part !== 'string' || !part) || !isAbsolute(codexCommand[0]))) throw Error('codexCommand must be an array starting with an absolute executable path');
   if (registry.schema !== 'codex-background.registry.v1') throw Error('Unsupported registry schema');
   const budgetMs = registry.hostToolTimeoutSeconds * 1000;
   if (!Number.isInteger(registry.hostToolTimeoutSeconds) || budgetMs <= DELIVERY_MARGIN_MS + 1000 || budgetMs > MAX_TIMER_MS) throw Error('Invalid host tool timeout');
@@ -56,7 +62,7 @@ function readRegistry(file) {
     if (!statSync(path).isFile() || basename(path) !== 'relay.mjs' || basename(dirname(path)) !== 'scripts' || basename(dirname(dirname(path))) !== `${key}-delegate`) throw Error(`Invalid registered relay for ${key}`);
     relays.set(key, path);
   }
-  return { budgetMs, workspaceRoots, artifactRoots, stateDirectory, relays };
+  return { budgetMs, workspaceRoots, artifactRoots, stateDirectory, relays, codexCommand };
 }
 function validId(value) {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) throw Error('Invalid runId');
@@ -75,26 +81,41 @@ function opaqueResult(path) {
 function toolResult(outcome) {
   return { content: [{ type: 'text', text: JSON.stringify(outcome) }], isError: outcome.adapterStatus !== 'completed' };
 }
-function receipt(runId, adapterStatus) {
-  return { content: [{ type: 'text', text: JSON.stringify({ runId, adapterStatus }) }], isError: false };
+function receipt(runId, adapterStatus, extra = {}) {
+  return { content: [{ type: 'text', text: JSON.stringify({ runId, adapterStatus, ...extra }) }], isError: false };
+}
+function readJson(path) { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return null; } }
+function alive(pid) {
+  if (!Number.isInteger(pid)) return false;
+  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } // Probe only; never signal.
+}
+function dirtyFiles(workspace) {
+  const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 5000 });
+  return status.status === 0 ? status.stdout.split(/\r?\n/).filter(Boolean) : null;
 }
 
-export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, input = process.stdin, output = process.stdout } = {}) {
-  const registry = readRegistry(registryFile);
+export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, registry: settings, input = process.stdin, output = process.stdout } = {}) {
+  const registry = readRegistry(registryFile, settings);
   const jobs = new Map();
   const active = new Set();
   const cancelled = new Set();
   const artifactRoot = registry.artifactRoots[0].replaceAll('\\', '/');
+  const maxTimeout = Math.floor((registry.budgetMs - DELIVERY_MARGIN_MS - 1) / 1000);
   const idSchema = { type: 'object', properties: { runId: ID }, required: ['runId'], additionalProperties: false };
   const runSchema = {
     type: 'object', additionalProperties: false,
-    required: ['runId', 'implementer', 'brief', 'workspace', 'outputDirectory', 'relayTimeoutSeconds'],
+    required: ['implementer', 'workspace'],
     properties: {
       runId: ID, implementer: { type: 'string', enum: [...registry.relays.keys()] },
-      brief: { type: 'string', description: `Absolute existing brief file in approved roots, e.g. ${artifactRoot}/briefs/<runId>.txt (create the briefs directory if missing).` },
-      workspace: { type: 'string', description: 'Absolute approved workspace directory.' },
-      outputDirectory: { type: 'string', description: `Absolute fresh relay artifact directory, e.g. ${artifactRoot}/runs/<runId>.` },
-      relayTimeoutSeconds: { type: 'integer', minimum: 1, maximum: Math.floor((registry.budgetMs - DELIVERY_MARGIN_MS - 1) / 1000) },
+      task: { type: 'string', description: 'The self-contained brief as text. Pass exactly one of task or brief.' },
+      brief: { type: 'string', description: `Absolute existing brief file in approved roots, e.g. ${artifactRoot}/briefs/<runId>.txt.` },
+      workspace: { type: 'string', description: 'Absolute existing directory the worker runs in, as is. No worktree or branch is created.' },
+      outputDirectory: { type: 'string', description: `Absolute fresh relay artifact directory. Default ${artifactRoot}/runs/<runId>.` },
+      relayTimeoutSeconds: { type: 'integer', minimum: 1, maximum: maxTimeout, default: Math.min(DEFAULT_TIMEOUT_S, maxTimeout) },
+      provider: { type: 'string' }, model: { type: 'string' }, effort: { type: 'string', description: 'Reasoning effort or variant, in the worker\'s own vocabulary.' },
+      readOnly: { type: 'boolean', description: 'Use the worker\'s own read-only mode. Refused for workers without one.' },
+      session: { type: 'string', description: 'Continue this worker session (summary.sessionId of an earlier run).' }, resumeLast: { type: 'boolean' },
+      allowSharedWrites: { type: 'boolean', description: 'Allow a second writer in an overlapping workspace. Only when their files are disjoint.' },
       relayArgs: { type: 'array', items: { type: 'string' }, default: [] },
     },
   };
@@ -103,30 +124,63 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     { name: 'delegate_wait', description: 'Reattach after an interrupted wait; never redispatch. Wait for a live owned job, recover a persisted terminal outcome, or report recovery_required for unresolved state.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
     { name: 'delegate_abort', description: 'Explicitly terminate only a live job owned by this server. Cancelling a wait alone does not abort delegation. Never kill an old PID after restart.', inputSchema: idSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
   ];
-  const canSubmitOpenCode = registry.relays.has('opencode');
-  if (canSubmitOpenCode) tools.push(
-    { name: 'delegate_submit', description: 'Start the registered OpenCode relay and return its runId immediately. End the turn or do independent work. Do not wrap delegate_run or poll the relay.', inputSchema: { ...runSchema, properties: { ...runSchema.properties, implementer: { type: 'string', enum: ['opencode'] } } }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } },
-    { name: 'delegate_result', description: 'Check a submitted run once on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Do not redispatch or poll.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
+  tools.push(
+    { name: 'delegate_submit', description: 'Start any registered worker and return its runId immediately. In Codex, completion starts a turn in this same thread, so end the turn or do independent work; never poll. Omit runId to have one generated; reuse a runId to make a retry safe.', inputSchema: { ...runSchema, properties: { ...runSchema.properties, notify: { type: 'string', enum: ['auto', 'none'], default: 'auto', description: 'none: do not resume this thread on completion.' } } }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } },
+    { name: 'delegate_result', description: 'Collect a run once, after its completion event or on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Without runId, lists submitted runs whose results were never collected. Do not redispatch or poll.', inputSchema: { ...idSchema, required: [] }, annotations: { readOnlyHint: true, openWorldHint: false } },
   );
   let transportOpen = true;
+  let hostName = '';
+  const terminal = new WeakMap(); // Tool result -> runId, marked collected once its response is sent.
+  const deliveries = new Set();
   const levels = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
   let minimumLevel = 'info';
   const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
 
+  const claimsDirectory = join(registry.stateDirectory, 'workspace-claims');
+  const deliveryPath = runId => join(registry.stateDirectory, runId, 'delivery.json');
+  function recordDelivery(runId, change) {
+    try { persist(deliveryPath(runId), { ...readJson(deliveryPath(runId)), ...change }); } catch {} // Evidence only; the outcome is already durable.
+  }
+  /** One live writer per overlapping workspace, across every server sharing this state directory. */
+  function claimWorkspace(spec) {
+    mkdirSync(claimsDirectory, { recursive: true });
+    const own = join(claimsDirectory, `${spec.runId}.json`);
+    persist(own, { runId: spec.runId, workspace: spec.workspace, serverPid: process.pid });
+    for (const name of readdirSync(claimsDirectory).filter(entry => entry.endsWith('.json'))) {
+      const file = join(claimsDirectory, name), other = readJson(file);
+      if (file === own || !other || !(within(spec.workspace, [other.workspace]) || within(other.workspace, [spec.workspace]))) continue;
+      const directory = join(registry.stateDirectory, other.runId);
+      const live = !existsSync(join(directory, 'outcome.json')) && (alive(other.serverPid) || alive(readJson(join(directory, 'supervisor.json'))?.pid));
+      if (!live) { rmSync(file, { force: true }); continue; }
+      rmSync(own, { force: true });
+      throw Object.assign(Error(`Run ${other.runId} is already writing in ${other.workspace}. Wait for it, use readOnly, or pass allowSharedWrites when the files are disjoint. Nothing was started.`), { workspaceBusy: true });
+    }
+    return own;
+  }
+
   function prepare(args) {
     onlyKeys(args, Object.keys(runSchema.properties));
+    if (!registry.relays.has(args.implementer)) throw Error(`Implementer is not registered. Registered: ${[...registry.relays.keys()].join(', ')}`);
+    args = { ...args };
+    args.runId ??= `${args.implementer}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}-${randomBytes(3).toString('hex')}`;
     validId(args.runId);
-    if (!registry.relays.has(args.implementer)) throw Error('Implementer is not registered');
+    args.outputDirectory ??= join(registry.artifactRoots[0], 'runs', args.runId);
+    args.relayTimeoutSeconds ??= Math.min(DEFAULT_TIMEOUT_S, maxTimeout);
+    if ((args.task === undefined) === (args.brief === undefined)) throw Error('Pass exactly one of task or brief');
+    if (args.task !== undefined && (typeof args.task !== 'string' || !args.task.trim())) throw Error('task must be nonempty text');
+    if (args.allowSharedWrites !== undefined && typeof args.allowSharedWrites !== 'boolean') throw Error('Invalid allowSharedWrites');
     const workspace = realpathSync(absolute(args.workspace));
-    const brief = realpathSync(absolute(args.brief));
+    const runDirectory = join(registry.stateDirectory, args.runId);
+    if (existsSync(runDirectory)) throw Error(`runId ${args.runId} already used; collect it with delegate_result, never redispatch`);
+    const brief = args.task === undefined ? realpathSync(absolute(args.brief)) : join(runDirectory, 'brief.txt');
     const outputDirectory = futurePath(args.outputDirectory);
     if (!statSync(workspace).isDirectory() || !within(workspace, registry.workspaceRoots)) throw Error('Workspace is outside configured roots');
-    if (!statSync(brief).isFile() || !within(brief, [...registry.workspaceRoots, ...registry.artifactRoots])) throw Error('Brief is outside configured roots');
+    if (args.task === undefined && (!statSync(brief).isFile() || !within(brief, [...registry.workspaceRoots, ...registry.artifactRoots]))) throw Error('Brief is outside configured roots');
     if (!within(outputDirectory, registry.artifactRoots) || within(outputDirectory, [registry.stateDirectory])) throw Error('Output must be in artifact roots and outside adapter state');
     if (existsSync(outputDirectory)) throw Error('Use a fresh output directory');
     const timeoutMs = args.relayTimeoutSeconds * 1000;
     if (!Number.isInteger(args.relayTimeoutSeconds) || timeoutMs <= 0 || timeoutMs + DELIVERY_MARGIN_MS >= registry.budgetMs) throw Error('Host timeout must exceed relay timeout by more than thirty seconds');
-    const relayArgs = args.relayArgs ?? [];
+    let relayArgs = args.relayArgs ?? [];
     if (!Array.isArray(relayArgs) || relayArgs.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw Error('relayArgs must be a string array');
     for (const arg of relayArgs) if (COMMON_FLAGS.some(flag => arg === flag || arg.startsWith(`${flag}=`))) throw Error('Common flags must use structured inputs');
     // Extra workspace access is checked without changing the relay-native argument array.
@@ -137,12 +191,13 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
         if (!value || !within(realpathSync(resolve(workspace, value)), registry.workspaceRoots)) throw Error('Extra workspace is outside configured roots');
       }
     }
-    const runDirectory = join(registry.stateDirectory, args.runId);
-    if (existsSync(runDirectory)) throw Error('runId already used; call delegate_wait');
+    relayArgs = [...workerArgs(args.implementer, args, relayArgs), ...relayArgs];
+    if (args.implementer === 'opencode' && !relayArgs.some(arg => /^--(model|session|resume-last|lane)(=|$)/.test(arg))) throw Error('OpenCode has no safe default model: pass model as provider/model, or continue a session. Nothing was started.');
     const relayPath = registry.relays.get(args.implementer);
     if (realpathSync(relayPath) !== relayPath) throw Error('Registered relay identity changed; reload the registry');
     const argv = [...relayArgs, '--brief', brief, '--cd', workspace, '--out-dir', outputDirectory, '--timeout', `${args.relayTimeoutSeconds}s`];
-    return { runId: args.runId, implementer: args.implementer, workspace, outputDirectory, runDirectory, relayPath, argv, timeoutMs };
+    const requested = Object.fromEntries(OPTION_KEYS.filter(key => args[key]).map(key => [key, args[key]]));
+    return { requested, readOnly: isReadOnly(args.implementer, relayArgs), allowSharedWrites: args.allowSharedWrites === true, task: args.task, brief, runId: args.runId, implementer: args.implementer, workspace, outputDirectory, runDirectory, relayPath, argv, timeoutMs };
   }
 
   async function terminate(job) {
@@ -176,17 +231,27 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     return job.termination;
   }
 
-  function launch(args) {
+  function launch(args, submission = {}) {
     if (closing) throw Error('Server is shutting down; no new delegation is accepted');
     const spec = prepare(args);
     mkdirSync(registry.stateDirectory, { recursive: true });
     mkdirSync(join(registry.stateDirectory, 'output-claims'), { recursive: true });
     mkdirSync(spec.runDirectory); // Exclusive durable run claim, including across server instances.
+    const removeClaim = () => { if (spec.workspaceClaim) rmSync(spec.workspaceClaim, { force: true }); };
     const outputKey = createHash('sha256').update(process.platform === 'win32' ? spec.outputDirectory.toLowerCase() : spec.outputDirectory).digest('hex');
     const claim = join(registry.stateDirectory, 'output-claims', outputKey);
-    const manifest = { runId: spec.runId, implementer: spec.implementer, outputDirectory: spec.outputDirectory, resultPath: join(spec.outputDirectory, 'result.json'), stdoutPath: join(spec.runDirectory, 'stdout.log'), stderrPath: join(spec.runDirectory, 'stderr.log'), phase: 'claimed' };
-    try { writeFileSync(claim, spec.runId, { flag: 'wx', mode: 0o600 }); persist(join(spec.runDirectory, 'run.json'), manifest); }
-    catch (error) { persist(join(spec.runDirectory, 'outcome.json'), { ...manifest, adapterStatus: 'failed', error: error.message }); throw error; }
+    const manifest = { runId: spec.runId, implementer: spec.implementer, workspace: spec.workspace, readOnly: spec.readOnly, requested: spec.requested, ...submission, startedAt: new Date().toISOString(), outputDirectory: spec.outputDirectory, resultPath: join(spec.outputDirectory, 'result.json'), stdoutPath: join(spec.runDirectory, 'stdout.log'), stderrPath: join(spec.runDirectory, 'stderr.log'), phase: 'claimed' };
+    try {
+      if (!spec.readOnly && !spec.allowSharedWrites) spec.workspaceClaim = claimWorkspace(spec);
+      if (spec.task !== undefined) writeFileSync(spec.brief, spec.task, { flag: 'wx', mode: 0o600 });
+      manifest.dirtyBefore = dirtyFiles(spec.workspace);
+      writeFileSync(claim, spec.runId, { flag: 'wx', mode: 0o600 }); persist(join(spec.runDirectory, 'run.json'), manifest);
+    } catch (error) {
+      removeClaim();
+      if (error.workspaceBusy) { rmSync(spec.runDirectory, { recursive: true, force: true }); throw error; } // Still empty: keep the runId usable.
+      persist(join(spec.runDirectory, 'outcome.json'), { ...manifest, submitted: false, adapterStatus: 'failed', error: error.message });
+      throw error;
+    }
     const stdout = createWriteStream(manifest.stdoutPath, { flags: 'wx', mode: 0o600 });
     const stderr = createWriteStream(manifest.stderrPath, { flags: 'wx', mode: 0o600 });
     const stdoutDone = finished(stdout).catch(error => error);
@@ -235,44 +300,77 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
         if (owner.error) job.errors.push(owner.error);
         if (process.platform === 'win32' && owner.ownerExitCode !== relayExit.exitCode && !job.stopReason) job.errors.push('Windows job owner did not close normally');
       } catch { if (!job.stopReason) job.errors.push('Ownership supervisor exited without a terminal outcome'); }
-      const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors };
+      const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors, finishedAt: new Date().toISOString() };
+      outcome.summary = summarize(outcome);
+      delete outcome.dirtyBefore;
       try { persist(join(spec.runDirectory, 'outcome.json'), outcome); } catch (error) { outcome.adapterStatus = 'failed'; outcome.errors.push(error.message); }
+      removeClaim();
       job.outcome = outcome;
       resolveDone(outcome);
     }));
-    return job.done;
+    return { runId: spec.runId, done: job.done };
   }
+  /** After the outcome is durable: tell the connected client, then resume the thread if nobody collected it. */
+  async function deliver(outcome) {
+    const { runId, adapterStatus, threadId } = outcome;
+    const level = adapterStatus === 'completed' ? 'info' : 'warning';
+    if (transportOpen && levels.indexOf(level) >= levels.indexOf(minimumLevel)) {
+      send({ jsonrpc: '2.0', method: 'notifications/message', params: { logger: 'codex-background', level, data: { runId, adapterStatus } } });
+      recordDelivery(runId, { eventEmittedAt: new Date().toISOString() });
+    }
+    if (!threadId) return;
+    await new Promise(settle => setTimeout(settle, 250)); // Let a pending wait or abort response go out first.
+    let wake;
+    if (readJson(deliveryPath(runId))?.collectedAt) wake = { status: 'skipped', reason: 'already collected' };
+    else if (closing || !transportOpen) wake = { status: 'skipped', reason: 'host connection closed' };
+    else wake = await wakeCodex({ threadId, outcome, configured: registry.codexCommand, registryFile });
+    recordDelivery(runId, { wake: { ...wake, at: new Date().toISOString() } });
+  }
+  function uncollected() {
+    const runs = [];
+    for (const name of existsSync(registry.stateDirectory) ? readdirSync(registry.stateDirectory) : []) {
+      const run = readJson(join(registry.stateDirectory, name, 'run.json'));
+      if (!run?.submitted || readJson(deliveryPath(name))?.collectedAt) continue;
+      const outcome = readJson(join(registry.stateDirectory, name, 'outcome.json'));
+      runs.push({ runId: name, worker: run.implementer, workspace: run.workspace, startedAt: run.startedAt, threadId: run.threadId ?? null,
+        adapterStatus: outcome?.adapterStatus ?? (jobs.has(name) ? 'in_progress' : 'running_elsewhere_or_recovery_required') });
+    }
+    return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 20);
+  }
+  function collect(outcome) { const result = toolResult(outcome); terminal.set(result, outcome.runId); return result; }
 
-  async function callTool(name, args) {
-    if (name === 'delegate_run') return toolResult(await launch(args));
-    if (name === 'delegate_submit' && canSubmitOpenCode) {
-      if (args?.implementer !== 'opencode') throw Error('Only the registered OpenCode relay supports submission');
-      // Independent of the submit request. Never send result text or paths.
-      void launch(args).then(({ runId, adapterStatus }) => {
-        const level = adapterStatus === 'completed' ? 'info' : 'warning';
-        if (levels.indexOf(level) >= levels.indexOf(minimumLevel)) {
-          send({ jsonrpc: '2.0', method: 'notifications/message',
-            params: { logger: 'codex-background', level, data: { runId, adapterStatus } } });
-        }
-      }).catch(() => {});
-      return receipt(args.runId, 'submitted');
+  async function callTool(name, args, meta) {
+    if (name === 'delegate_run') return collect(await launch(args).done);
+    if (name === 'delegate_submit') {
+      const { notify = 'auto', ...run } = args ?? {};
+      if (!['auto', 'none'].includes(notify)) throw Error('Invalid notify');
+      const threadId = meta?.threadId ?? meta?.['x-codex-turn-metadata']?.thread_id;
+      const canWake = notify === 'auto' && hostName === 'codex-mcp-client' && THREAD.test(threadId ?? '');
+      const { runId, done } = launch(run, { submitted: true, ...(canWake ? { threadId } : {}) });
+      const delivery = done.then(deliver).catch(() => {}).finally(() => deliveries.delete(delivery));
+      deliveries.add(delivery);
+      return receipt(runId, 'submitted', { onCompletion: canWake ? 'resumes_this_thread' : 'collect_with_delegate_result' });
+    }
+    if (name === 'delegate_result' && args?.runId === undefined) {
+      onlyKeys(args ?? {}, []);
+      return { content: [{ type: 'text', text: JSON.stringify({ uncollected: uncollected() }) }], isError: false };
     }
     onlyKeys(args, ['runId']); validId(args.runId);
     const job = jobs.get(args.runId);
-    if (name === 'delegate_wait' || (name === 'delegate_result' && canSubmitOpenCode)) {
+    if (name === 'delegate_wait' || name === 'delegate_result') {
       if (job) {
-        if (name === 'delegate_wait') return toolResult(await job.done);
-        return job.outcome ? toolResult(job.outcome) : receipt(args.runId, 'in_progress');
+        if (name === 'delegate_wait') return collect(await job.done);
+        return job.outcome ? collect(job.outcome) : receipt(args.runId, 'in_progress');
       }
       const runDirectory = join(registry.stateDirectory, args.runId);
-      if (existsSync(join(runDirectory, 'outcome.json'))) return toolResult(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
+      if (existsSync(join(runDirectory, 'outcome.json'))) return collect(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
       if (!existsSync(runDirectory)) throw Error('Unknown runId');
       return toolResult({ runId: args.runId, adapterStatus: 'recovery_required', runDirectory, errors: ['No persisted terminal outcome or live owned job; inspect artifacts, never redispatch automatically or adopt an old PID.'] });
     }
     if (name === 'delegate_abort') {
       if (!job) throw Error('Abort only applies to a live job owned by this server');
       await stop(job, 'aborted');
-      return toolResult(await job.done);
+      return collect(await job.done);
     }
     throw Error('Unknown tool');
   }
@@ -287,7 +385,10 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
     if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
     active.add(request.id);
     (async () => {
-      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, logging: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. ${canSubmitOpenCode ? 'Use delegate_submit for OpenCode when the conversation must stay available. Save the runId. Collect delegate_result on the codex-background terminal log event if supported, otherwise once at the join or on a later turn. A submitted run needs the same live server until it closes. ' : ''}For blocking delegation, keep the outer delegate_run call pending. No sleep/status/log polling. An interrupted blocking wait can reattach by runId. Use delegate_abort only to stop a live owned job. Review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
+      if (request.method === 'initialize') {
+        hostName = request.params?.clientInfo?.name ?? '';
+        return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, logging: {} }, serverInfo: { name: 'codex-background', version: '0.6.0' }, instructions: `Delegate to a registered CLI worker inside an existing workspace; no worktree, branch or Bridge job. Use delegate_submit with implementer, workspace and task (plus model, provider, effort, readOnly or session when the user chose them), tell the user the runId, then end the turn or do independent work. Completion starts a new turn in this thread: call delegate_result once, review the real diff and report. Never sleep or poll. After an interruption, delegate_result without runId lists uncollected runs. delegate_run is the blocking form; delegate_wait reattaches; delegate_abort stops a live owned job. A submitted run needs this server to stay connected until it closes. A completed run is not a verified change. Artifacts live under ${artifactRoot}.` };
+      }
       if (request.method === 'logging/setLevel') {
         if (!levels.includes(request.params?.level)) throw Error('Invalid logging level');
         minimumLevel = request.params.level;
@@ -296,15 +397,19 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
       if (request.method === 'ping') return {};
       if (request.method === 'tools/list') return { tools };
       if (request.method === 'tools/call') {
-        try { return await callTool(request.params?.name, request.params?.arguments); }
+        try { return await callTool(request.params?.name, request.params?.arguments, request.params?._meta); }
         catch (error) { return { content: [{ type: 'text', text: error.message }], isError: true }; }
       }
       throw Error('Unknown method');
-    })().then(result => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, result }); }, error => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: error.message } }); }).finally(() => { active.delete(request.id); cancelled.delete(request.id); });
+    })().then(result => {
+      if (cancelled.has(request.id)) return;
+      send({ jsonrpc: '2.0', id: request.id, result });
+      if (transportOpen && terminal.has(result)) recordDelivery(terminal.get(result), { collectedAt: new Date().toISOString() });
+    }, error => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: error.message } }); }).finally(() => { active.delete(request.id); cancelled.delete(request.id); });
   });
   let closing;
   function shutdown() {
-    closing ??= Promise.allSettled([...jobs.values()].map(async job => { await stop(job, 'aborted'); await job.done; })).then(() => { lines.close(); });
+    closing ??= Promise.allSettled([...jobs.values()].map(async job => { await stop(job, 'aborted'); await job.done; })).then(() => Promise.allSettled([...deliveries])).then(() => { lines.close(); });
     return closing;
   }
   lines.once('close', () => { transportOpen = false; shutdown().catch(() => {}); });

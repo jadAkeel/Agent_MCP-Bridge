@@ -107,9 +107,9 @@ repo under review stays clean. It **never commits** — see step 5. Mechanics, f
 
 ### 3. Wait for completion
 
-For a submitted Codex run, check `delegate_result` once by `runId` on a later turn when the caller
-asks for status or resumes the work. An in-progress response returns control again. A terminal
-response proceeds to review. A submission receipt does not imply completion or schedule a new turn.
+For a submitted Codex run, call `delegate_result` once by `runId` when its completion message starts a
+turn, or when the caller asks. An in-progress response returns control again. A terminal
+response proceeds to review. A submission receipt does not imply completion.
 For a blocking `delegate_run`, keep the request pending and use `delegate_wait` only to reattach after
 interruption. In both modes avoid model-driven sleep, status or log polling.
 

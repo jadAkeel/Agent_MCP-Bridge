@@ -64,7 +64,10 @@ test("independent selection preserves original files, helpers, links and license
   assert.equal([...subset.keys()].some(file => file.startsWith("codex-background/")), false, "individual selection must not silently install background service support");
   const sources = await verifySkillPackage();
   const rendered = await renderSkills({ delegates: ["opencode", "codex"], standaloneDelegates: all });
-  assert.equal([...rendered.keys()].filter(file => file.endsWith("/SKILL.md")).length, 26);
+  assert.equal([...rendered.keys()].filter(file => file.endsWith("/SKILL.md")).length, 27);
+  assert.match(rendered.get("delegate/SKILL.md"), /delegate_submit[\s\S]*run_in_background/);
+  assert.ok(rendered.has("codex-background/scripts/delegate.mjs"), "the entry point's command ships beside it");
+  assert.equal(subset.has("delegate/SKILL.md"), false);
   for (const name of Object.values(STANDALONE_SKILLS)) {
     const prefix = `vendor/delegate-skills/upstream/skills/${name}/`;
     const originals = [...sources].filter(([file]) => file.startsWith(prefix));

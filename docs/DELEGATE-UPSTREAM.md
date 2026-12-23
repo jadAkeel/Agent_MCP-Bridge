@@ -4,8 +4,9 @@ The original skills come from
 [amElnagdy/delegate-skills](https://github.com/amElnagdy/delegate-skills), pinned at
 [`3aa72d681a79e2a9d09bd9a316353003ae1cb4a7`](https://github.com/amElnagdy/delegate-skills/tree/3aa72d681a79e2a9d09bd9a316353003ae1cb4a7/skills).
 Files under `vendor/delegate-skills/upstream/skills/` preserve that revision with the
-MIT-licensed OpenCode submission (`delegate_submit` and `delegate_result`), OpenCode 2.x
-`--standalone`, completion logging and check-receipt extensions applied to `codex-background` and
+MIT-licensed background submission for every worker (`delegate_submit`, `delegate_result`, thread
+resume, worker options, workspace claims and the `delegate.mjs` command), OpenCode 2.x
+`--standalone` and check-receipt extensions applied to `codex-background` and
 `opencode-delegate` (submission extension also documented in
 [adapters/codex-background-submit](../adapters/codex-background-submit/README.md)).
 The installer adds attribution and license files separately.
@@ -16,8 +17,8 @@ prepare a bounded brief, invoke its relay or `delegate_submit`, interpret its re
 and review the actual changes. Its selected workspace and permissions govern execution.
 Agent MCP Bridge does not add a mandatory worktree, locks or integration receipts to it.
 For Codex background orchestration, `codex-background` provides both the completion wait
-(`delegate_run`) and, for OpenCode, immediate submission (`delegate_submit`) with later
-result lookup (`delegate_result`).
+(`delegate_run`) and immediate submission (`delegate_submit`), after which the server resumes the
+thread for one result lookup (`delegate_result`). See [Simple delegation](DELEGATION.md).
 
 The `bridge-delegate-*` guides are separately named adaptations used **only** when the
 user explicitly requests Bridge. Their managed Direct and Queue execution keep Bridge's

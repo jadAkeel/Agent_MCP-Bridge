@@ -6,8 +6,8 @@ Copyright (c) 2026 Ahmed Mohammed (amElnagdy). Distributed under the included MI
 
 The files in upstream/skills/ preserve the 18 original delegate skills and the
 delegate-setup/codex-background support utilities at this revision, with the MIT-licensed
-OpenCode submission (`delegate_submit` and `delegate_result`), OpenCode 2.x `--standalone`,
-completion logging and check-receipt extensions applied to codex-background and opencode-delegate. The installer
+background submission and thread resume for every worker, worker options, workspace claims,
+`delegate.mjs`, OpenCode 2.x `--standalone` and check-receipt extensions applied to codex-background and opencode-delegate. The installer
 adds this notice and LICENSE to each selected installed folder. Source package integrity
 is pinned in skill-package-manifest.json. Updating upstream requires review and new pins.
 
