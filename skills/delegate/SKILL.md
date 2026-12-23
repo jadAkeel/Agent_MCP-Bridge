@@ -15,6 +15,8 @@ You stay the owner: write the brief, start one run, review what actually changed
   account or permission. OpenCode needs a model on a fresh run; if none is known, ask.
   An option the worker lacks is refused with a reason: tell the user, do not work around it.
 - **Read-only** for reviews and investigations. A worker without that mode is refused.
+  Antigravity's is not a guarantee: its Edit tool can still write. Prefer another worker when nothing may change,
+  or say so and check `readOnlyViolation` and the diff afterwards.
 - **Brief**: self-contained. Goal, files or area, constraints, how to check it, what to report.
   Tell the worker not to commit, push or delegate further. The worker sees none of this chat.
 

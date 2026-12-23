@@ -48,9 +48,26 @@
  *   --standalone            Use a private OpenCode 2.x server for this run.
  *   --pure                  Run OpenCode without external plugins (cleaner event stream).
  *                           1.x only; rejected on 2.x, which dropped the flag.
+ *   --isolated              Run on a private server (--standalone) without the user's global
+ *                           config or the project's: user plugins (memory plugins included),
+ *                           global opencode.json and AGENTS.md, project .opencode/ and .claude
+ *                           skills stay out; the login is kept. Skills in ~/.agents/skills are
+ *                           still discovered (2.x has no switch for them).
+ *                           2.x only; rejected on 1.x (use --pure there).
+ *   --keep-plugin <path>    With --isolated, copy this plugin file (absolute path to a .js
+ *                           or .ts file) into the isolated config root, e.g. the plugin
+ *                           that defines a custom provider the run's model needs. Repeatable;
+ *                           each file is copied alone, so it must not import sibling files.
  *   --timeout <dur>         Relay-side watchdog (default: off). Durations use h/m/s
  *                           strings like 30m or 2h. On expiry the opencode child is
  *                           killed and result.json gets status "timeout".
+ *   --stall-timeout <dur>   Opt-in stall watchdog, h/m/s like 10m (default: off). If
+ *                           opencode writes nothing to stdout or stderr for this long it
+ *                           is killed and result.json gets status "stalled". Any output
+ *                           resets the clock. OpenCode's JSON stream reports a tool call
+ *                           only once it completes, so the clock cannot pause while a
+ *                           tool runs: set this longer than your slowest silent command
+ *                           (a full test run, a build).
  *   --out-dir <dir>         Where to write run artifacts (default: a fresh dir under
  *                           the system temp dir, so the repo under review stays clean).
  *   -h, --help              Show this help.
@@ -66,23 +83,25 @@
  * If the child dies on a signal, the exit code is 128 plus the signal number and
  * `result.json` records the signal.
  * Once the brief validates, `result.json` is written on every outcome —
- * completed, failed, timeout (the --timeout watchdog fired), aborted (the relay
- * itself was killed and forwarded the kill to opencode), or
- * opencode_unavailable. An orchestrator that polls for the
- * file must therefore also treat a non-zero exit with no file as a usage error.
+ * completed, failed, timeout (the --timeout watchdog fired), stalled (the
+ * --stall-timeout watchdog fired), aborted (the relay itself was killed and
+ * forwarded the kill to opencode), or opencode_unavailable. An orchestrator
+ * that polls for the file must therefore also treat a non-zero exit with no
+ * file as a usage error.
  */
 
 import {spawn, execSync, execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync } from "node:fs";
-import {join, resolve, basename, dirname } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync, renameSync, readFileSync, existsSync, appendFileSync, copyFileSync, statSync, accessSync, constants as fsConstants } from "node:fs";
+import {join, resolve, basename, dirname, extname, isAbsolute } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, tmpdir } from "node:os";
 import { StringDecoder } from "node:string_decoder";
 const MAX_BUFFERED_CHARS = 1_048_576;
 
-const VERSION_PROBE_TIMEOUT_MS = 10_000;
+// A loaded Windows host made a 10s ceiling abort healthy dispatches; allow 60s (see #149).
+const VERSION_PROBE_TIMEOUT_MS = 60_000;
 const MAX_TIMER_MS = 2_147_483_647;
-// model/variant reach cmd.exe on win32 (shell:true for the opencode.cmd shim). The
+// model/variant/agent/session reach cmd.exe on win32 (shell:true for the opencode.cmd shim). The
 // model token may carry a variant suffix (provider/model#variant on opencode 2.x), and
 // catalog ids carry '@' (Workers AI @cf/..., Vertex model@default, region@eu) and '~'
 // (OpenRouter/Kilo ~vendor/model-latest aliases). None of '#', '@' or '~' is a cmd.exe
@@ -211,7 +230,10 @@ function parseArgs(argv) {
     session: null,
     standalone: false,
     pure: false,
+    isolated: false,
+    keepPlugins: [],
     timeout: null,
+    stallTimeout: null,
     outDir: null,
   };
   for (let i = 0; i < argv.length; i += 1) {
@@ -241,7 +263,10 @@ function parseArgs(argv) {
       case "--session": opts.session = next(); break;
       case "--standalone": opts.standalone = true; break;
       case "--pure": opts.pure = true; break;
+      case "--isolated": opts.isolated = true; break;
+      case "--keep-plugin": opts.keepPlugins.push(next()); break;
       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
+      case "--stall-timeout": opts.stallTimeout = next(); break;
       case "--out-dir": opts.outDir = resolve(next()); break;
       default:
         fail(`unknown option: ${arg}`);
@@ -251,8 +276,10 @@ function parseArgs(argv) {
   if (opts.model !== null && !MODEL_TOKEN.test(opts.model)) {
     fail("--model contains unsupported characters (allowed: letters, digits, . _ : @ ~ / # -)");
   }
-  if (opts.variant !== null && !SAFE_TOKEN.test(opts.variant)) {
-    fail("--variant contains unsupported characters (allowed: letters, digits, . _ : / -)");
+  for (const flag of ["variant", "agent", "session"]) {
+    if (opts[flag] !== null && !SAFE_TOKEN.test(opts[flag])) {
+      fail(`--${flag} contains unsupported characters (allowed: letters, digits, . _ : / -)`);
+    }
   }
   if (opts.model !== null && opts.model.includes("#") && opts.variant !== null) {
     fail("--model already carries a variant (provider/model#variant); pass either that or --model plus --variant, not both");
@@ -262,7 +289,29 @@ function parseArgs(argv) {
   if (opts.timeout !== null && parseDuration(opts.timeout) === null) {
     fail(`--timeout "${opts.timeout}" is invalid or too long; use a positive h/m/s duration no longer than about 24 days`);
   }
+  if (opts.stallTimeout !== null && parseDuration(opts.stallTimeout) === null) {
+    fail(`--stall-timeout "${opts.stallTimeout}" is invalid or too long; use a positive h/m/s duration no longer than about 24 days`);
+  }
+  validateKeptPlugins(opts);
   return opts;
+}
+
+// A kept plugin lands in the isolated config root's plugins/ under its own name, so names must not collide, even
+// by case alone on a case-insensitive temp dir. OpenCode 2.x discovers only .js and .ts files there.
+function validateKeptPlugins(opts) {
+  if (opts.keepPlugins.length === 0) return;
+  if (!opts.isolated) fail("--keep-plugin needs --isolated; without it every user plugin already loads");
+  const names = new Set();
+  for (const file of opts.keepPlugins) {
+    if (!isAbsolute(file)) fail(`--keep-plugin needs an absolute path: ${file}`);
+    if (![".js", ".ts"].includes(extname(file))) fail(`--keep-plugin takes a .js or .ts plugin file (OpenCode loads no other): ${file}`);
+    let isFile = false;
+    try { isFile = statSync(file).isFile(); accessSync(file, fsConstants.R_OK); } catch { isFile = false; }
+    if (!isFile) fail(`--keep-plugin is not a readable regular file: ${file}`);
+    const name = basename(file).toLowerCase();
+    if (names.has(name)) fail(`--keep-plugin names two files called ${basename(file)}`);
+    names.add(name);
+  }
 }
 
 function parseDuration(duration) {
@@ -405,6 +454,9 @@ function buildArgv(opts, version) {
   const argv = ["run", "--format", "json"];
   if (opts.standalone) argv.push("--standalone");
   if (opts.pure) argv.push("--pure");
+  // Without --standalone, `run` attaches to the shared background service, whose plugins
+  // and config were loaded from the service's own environment, not this child's.
+  if (opts.isolated && !opts.standalone) argv.push("--standalone");
   // Resume continues an existing session; --session pins a specific id, otherwise
   // --continue picks up the most recent one. OpenCode selects the agent for each
   // prompt, so preserve the relay's requested autonomy on resumed turns too.
@@ -468,7 +520,10 @@ function makeResultWriter(opts, version, run) {
       auto: opts.auto,
       resumed: resuming,
       resumeLast: opts.resumeLast,
+      isolated: opts.isolated,
+      keptPlugins: opts.keepPlugins,
       opencodeVersion: version,
+      stallTimeout: opts.stallTimeout,
       startedAt: run.startedAt,
       finishedAt: new Date().toISOString(),
       briefPath: run.briefPath,
@@ -521,6 +576,31 @@ function spawnShellLaunch(binary, argv, options, useShell) {
   return spawn([binary, ...argv].join(" "), { ...options, shell: true });
 }
 
+// Config inputs an inherited environment could use to bring user config back into an isolated run.
+const INHERITED_CONFIG_VARS = ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_PROJECT_DISABLE", "OPENCODE_CONFIG_DIR", "OPENCODE_DISABLE_PROJECT_CONFIG", "OPENCODE_DISABLE_CLAUDE_CODE"];
+
+// An empty OPENCODE_CONFIG_DIR replaces the global config root on 2.x (plugins/, opencode.json,
+// AGENTS.md); credentials live in the data dir, so the login survives. The private server reads
+// these from its own environment, which is why --isolated also forces --standalone. mkdtemp gives
+// a fresh owner-only dir per run, so a reused or pre-created --out-dir cannot seed that root.
+function childEnv(opts) {
+  const env = { ...process.env, PWD: opts.cd };
+  if (!opts.isolated) return env;
+  for (const key of Object.keys(env)) {
+    if (INHERITED_CONFIG_VARS.includes(key.toUpperCase())) delete env[key];
+  }
+  const configDir = mkdtempSync(join(tmpdir(), "opencode-isolated-"));
+  process.once("exit", () => rmSync(configDir, { recursive: true, force: true }));
+  if (opts.keepPlugins.length > 0) mkdirSync(join(configDir, "plugins"));
+  for (const file of opts.keepPlugins) copyFileSync(file, join(configDir, "plugins", basename(file)));
+  return {
+    ...env,
+    OPENCODE_CONFIG_DIR: configDir,
+    OPENCODE_DISABLE_PROJECT_CONFIG: "1",
+    OPENCODE_DISABLE_CLAUDE_CODE: "1",
+  };
+}
+
 function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   const argv = buildArgv(opts, version);
   // Pin the working root two ways: `cwd` sets the child's real directory, and PWD
@@ -531,11 +611,11 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   // shell quoting.
   // shell:true on Windows so the opencode.cmd shim resolves (see opencodeVersion).
   // Safe: the brief is fed via child.stdin below — never argv — and argv holds only
-  // flag names, an agent enum, a model string, and a session id, with no shell
+  // flag names and token-validated agent, model, variant, and session values, with no shell
   // metacharacters or spaceable paths.
   const child = spawnShellLaunch("opencode", argv, {
     cwd: opts.cd,
-    env: { ...process.env, PWD: opts.cd },
+    env: childEnv(opts),
     stdio: ["pipe", "pipe", "pipe"],
     detached: process.platform !== "win32", // POSIX: lead a new process group so killChild can fell the whole tree
   }, process.platform === "win32");
@@ -543,9 +623,18 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   let sessionId = opts.session || null;
   let totalCost = 0;
   let sawCost = false;
+  // opencode 2.x emits no step_finish for a run's final step (#147), so that step's cost never
+  // reaches the stream. When a step started and never finished, the sum is partial: report the
+  // cost as unknown (null) rather than as an undercount.
+  let stepsStarted = 0;
+  let stepsFinished = 0;
+  const reportedCost = () => (sawCost && stepsFinished >= stepsStarted ? Number(totalCost.toFixed(6)) : null);
   const textParts = new Map(); // part.id -> latest text
   const textOrder = []; // part.ids in first-seen order
   const stderrTail = [];
+  // Stall clock: any stdout/stderr output counts as activity. OpenCode reports a tool call
+  // only on completion, so there is no in-flight signal to pause on.
+  let lastActivity = Date.now();
 
   const scan = makeEventScanner((event) => {
     // Session id: real events carry `sessionID` (camelCase); plugin notify objects
@@ -560,6 +649,8 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
       if (!textParts.has(id)) textOrder.push(id);
       textParts.set(id, event.part.text ?? "");
     }
+    if (event.type === "step_start") stepsStarted += 1;
+    if (event.type === "step_finish") stepsFinished += 1;
     if (event.type === "step_finish" && event.part && typeof event.part.cost === "number") {
       totalCost += event.part.cost;
       sawCost = true;
@@ -572,11 +663,13 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
   const stderrDecoder = new StringDecoder("utf8");
 
   child.stdout.on("data", (chunk) => {
+    lastActivity = Date.now();
     appendFileSync(run.eventsPath, chunk); // faithful raw record of the event stream
     scan(stdoutDecoder.write(chunk));
   });
 
   child.stderr.on("data", (chunk) => {
+    lastActivity = Date.now();
     process.stderr.write(chunk); // surface OpenCode progress live for the orchestrator
     const text = stderrDecoder.write(chunk);
     for (const line of text.split("\n")) {
@@ -593,25 +686,38 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
 
   let settled = false;
   let watchdogFired = false;
+  let stallFired = false;
   let watchdogTimer = null;
+  let stallPoll = null;
   let sigkillTimer = null;
+  const fireWatchdog = () => {
+    if (watchdogFired || settled) return;
+    watchdogFired = true;
+    child.once("exit", () => {
+      child.stdout.destroy();
+      child.stderr.destroy();
+    });
+    killChild(child);
+    sigkillTimer = setTimeout(() => {
+      if (!settled) killChild(child, "SIGKILL");
+    }, 10_000);
+  };
   const timeoutMs = opts.timeout === null ? null : parseDuration(opts.timeout);
-  if (timeoutMs !== null) {
-    watchdogTimer = setTimeout(() => {
-      watchdogFired = true;
-      child.once("exit", () => {
-        child.stdout.destroy();
-        child.stderr.destroy();
-      });
-      killChild(child);
-      sigkillTimer = setTimeout(() => {
-        if (!settled) killChild(child, "SIGKILL");
-      }, 10_000);
-    }, timeoutMs);
+  if (timeoutMs !== null) watchdogTimer = setTimeout(fireWatchdog, timeoutMs);
+  const stallMs = opts.stallTimeout === null ? null : parseDuration(opts.stallTimeout);
+  if (stallMs !== null) {
+    stallPoll = setInterval(() => {
+      if (watchdogFired || settled) return;
+      if (Date.now() - lastActivity >= stallMs) {
+        stallFired = true;
+        fireWatchdog();
+      }
+    }, Math.min(5_000, Math.max(250, Math.floor(stallMs / 4))));
   }
 
   const clearWatchdog = () => {
     if (watchdogTimer) clearTimeout(watchdogTimer);
+    if (stallPoll) clearInterval(stallPoll);
     if (sigkillTimer) clearTimeout(sigkillTimer);
   };
 
@@ -631,7 +737,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
         sessionId,
         finalMessage: assembleFinal(),
         touchedFiles: gitTouchedFiles(opts.cd),
-        cost: sawCost ? Number(totalCost.toFixed(6)) : null,
+        cost: reportedCost(),
         stderrTail: stderrTail.slice(-20),
         error: `the relay was killed by ${sig}; opencode was terminated with it — inspect the working tree before re-dispatching`,
       };
@@ -669,7 +775,7 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     if (settled) return;
     settled = true;
     clearWatchdog();
-    const result = writeResult({ status: "failed", exitCode: 1, signal: null, sessionId, finalMessage: assembleFinal(), touchedFiles: gitTouchedFiles(opts.cd), cost: sawCost ? totalCost : null, error: String(err && err.message ? err.message : err) });
+    const result = writeResult({ status: "failed", exitCode: 1, signal: null, sessionId, finalMessage: assembleFinal(), touchedFiles: gitTouchedFiles(opts.cd), cost: reportedCost(), error: String(err && err.message ? err.message : err) });
     printSummary(result, run.resultPath);
     process.exit(1);
   });
@@ -687,15 +793,16 @@ function dispatchToOpenCode(opts, brief, run, writeResult, version) {
     const succeeded = code === 0 && !watchdogFired;
     const mapped = code ?? (constants.signals[signal] ? 128 + constants.signals[signal] : 1);
     const result = writeResult({
-      status: succeeded ? "completed" : watchdogFired ? "timeout" : "failed",
+      status: succeeded ? "completed" : stallFired ? "stalled" : watchdogFired ? "timeout" : "failed",
       exitCode: succeeded ? 0 : mapped === 0 ? 1 : mapped,
       signal: signal ?? null,
       sessionId,
       finalMessage,
       touchedFiles: gitTouchedFiles(opts.cd),
-      cost: sawCost ? Number(totalCost.toFixed(6)) : null,
+      cost: reportedCost(),
       ...(succeeded ? {} : { stderrTail: stderrTail.slice(-20) }),
-      ...(watchdogFired ? { error: `opencode did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : {}),
+      ...(watchdogFired && !stallFired ? { error: `opencode did not finish within --timeout ${opts.timeout}; killed by the relay watchdog` } : {}),
+      ...(stallFired ? { error: `opencode produced no output for --stall-timeout ${opts.stallTimeout}; killed by the relay stall watchdog — inspect the working tree, then resume the session with a delta brief` } : {}),
     });
     printSummary(result, run.resultPath);
     process.exit(result.exitCode);
@@ -748,7 +855,11 @@ function main() {
   }
   // 2.x dropped --pure from `opencode run` (same version gate as the variant dial).
   if (opts.pure && opencodeJoinsVariant(probe.version)) {
-    fail("--pure is not supported on opencode 2.x: `opencode run` dropped the flag and has no replacement; drop --pure");
+    fail("--pure is not supported on opencode 2.x: `opencode run` dropped the flag; use --isolated");
+  }
+  // 1.x has no --standalone, and its OPENCODE_CONFIG_DIR adds to the global config instead of replacing it.
+  if (opts.isolated && !opencodeJoinsVariant(probe.version)) {
+    fail("--isolated needs opencode 2.x; on 1.x use --pure");
   }
 
   dispatchToOpenCode(opts, brief, run, writeResult, probe.version);
@@ -759,7 +870,7 @@ function printSummary(result, resultPath) {
   lines.push("");
   lines.push(`relay: ${result.status} (exit ${result.exitCode}${result.signal ? `, killed by ${result.signal}` : ""})  ·  opencode ${result.opencodeVersion ?? "?"}`);
   if (result.signal === "SIGKILL" && result.status === "failed") lines.push("hint: the host killed the process (commonly the OOM killer or a supervisor timeout) — this is not an opencode error; check host memory and re-dispatch, or split the task into smaller briefs.");
-  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated opencode (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\" or \"aborted\" instead; inspect the working tree before re-dispatching.");
+  if (result.signal === "SIGTERM" && result.status === "failed") lines.push("hint: something outside the relay terminated opencode (a supervisor, the session ending, or a manual kill) — when the relay itself does the killing it reports status \"timeout\", \"stalled\", or \"aborted\" instead; inspect the working tree before re-dispatching.");
   if (result.resumed) lines.push("mode: resumed existing session");
   if (result.sessionId) lines.push(`session id (resume with: --session ${result.sessionId}): ${result.sessionId}`);
   if (typeof result.cost === "number") lines.push(`cost: $${result.cost}`);

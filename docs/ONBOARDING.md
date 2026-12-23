@@ -666,8 +666,9 @@ need client restart). The bridge installer never runs bootstrap, compiler/superv
 fleet discovery/configuration, login or delegate relays as an install side effect. It does
 not automatically approve broader permission flags or future commits/provider tasks.
 
-The source is pinned at `3aa72d681a79e2a9d09bd9a316353003ae1cb4a7`, preserving all 20
-original folders and the MIT license. There is no separate `gemini-delegate` in that
+The source is pinned at `b61f641b8a84a8be7659de9818cabefbb0e2eefb`, preserving 18 worker
+folders, `delegate-setup` and the MIT license. `codex-background` is maintained here
+([origin](DELEGATE-UPSTREAM.md)). There is no separate `gemini-delegate` in that
 revision; using a Gemini model through OpenCode remains an OpenCode configuration choice.
 Local integrity/render/install tests do not establish live-provider or all-platform behavior.
 

@@ -80,6 +80,7 @@ test('options map to native flags, and unsupported or conflicting ones are refus
   assert.equal(isReadOnly('codex', ['--sandbox', 'read-only']), true);
   assert.equal(isReadOnly('codex', ['--read-only', '--sandbox', 'workspace-write']), false);
   assert.equal(isReadOnly('kimi', []), false);
+  assert.equal(isReadOnly('agy', ['--read-only']), false);
 });
 test('summary separates worker failures from success and classifies them', () => {
   const base = { implementer: 'codex', exitCode: 1, adapterStatus: 'failed', errors: [], startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:00:02Z', stderrPath: 'missing' };
@@ -92,6 +93,7 @@ test('summary separates worker failures from success and classifies them', () =>
   assert.equal(kind({ status: 'completed', finalMessage: 'Fixed the 429 quota handler' }, { adapterStatus: 'completed', exitCode: 0 }), undefined);
   const ok = summarize({ ...base, adapterStatus: 'completed', exitCode: 0, dirtyBefore: [' M old.js'], resultText: JSON.stringify({ status: 'completed', touchedFiles: [' M old.js', '?? new.js'] }) });
   assert.deepEqual([ok.changedFiles, ok.dirtyBeforeRun, ok.actualModel, ok.durationMs, ok.reviewRequired], [['?? new.js'], [' M old.js'], null, 2000, true]);
+  assert.equal(summarize({ ...base, resultText: JSON.stringify({ status: 'completed', readOnlyViolation: true }) }).readOnlyViolation, true);
 });
 test('Codex home comes from the bootstrap layout when the host strips CODEX_HOME', () => {
   const s = setup(), saved = process.env.CODEX_HOME; delete process.env.CODEX_HOME;
@@ -132,7 +134,7 @@ test('failed workers and relay usage errors also wake the thread with their reas
   }
 }));
 test('no wake when the caller already has the result, opted out, or is not a Codex thread', supported, () => using({}, async (s, c) => {
-  const submit = async (extra = {}, thread) => (await c.tool('delegate_submit', { implementer: 'agy', workspace: s.work, task: task({ hold: join(s.root, 'go') }), readOnly: true, ...extra }, thread)).value;
+  const submit = async (extra = {}, thread) => (await c.tool('delegate_submit', { implementer: 'codex', workspace: s.work, task: task({ hold: join(s.root, 'go') }), readOnly: true, ...extra }, thread)).value;
   const aborted = await submit(), waited = await submit(), quiet = await submit({ notify: 'none' }), foreign = await submit({}, 'not a thread');
   assert.equal(quiet.onCompletion, 'collect_with_delegate_result'); assert.equal(foreign.onCompletion, 'collect_with_delegate_result');
   assert.equal((await c.tool('delegate_abort', { runId: aborted.runId })).value.summary.failure.kind, 'cancelled');
@@ -158,7 +160,8 @@ test('writers in overlapping workspaces are refused across servers; readers and 
     const first = await run(c); assert.equal(first.isError, false);
     for (const client of [c, other]) for (const workspace of [s.work, join(s.work, 'nested')]) { const refused = await run(client, { workspace }); assert.equal(refused.isError, true); assert.match(refused.value, /already writing/); }
     assert.match((await run(other, { runId: 'later' })).value, /already writing/);
-    assert.equal((await run(other, { readOnly: true })).isError, false);
+    assert.match((await run(other, { readOnly: true })).value, /already writing/, 'agy read-only can still write');
+    assert.equal((await run(other, { implementer: 'codex', readOnly: true })).isError, false);
     assert.equal((await run(other, { allowSharedWrites: true })).isError, false);
     writeFileSync(hold, ''); await until(() => delivery(s, first.value.runId).eventEmittedAt);
     assert.equal((await run(other, { runId: 'later' })).isError, false, 'the claim is released, and a refused runId stays usable');

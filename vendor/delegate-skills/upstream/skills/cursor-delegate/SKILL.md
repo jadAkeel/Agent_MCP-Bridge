@@ -58,21 +58,13 @@ brief. See [references/writing-the-brief.md](references/writing-the-brief.md).
 
 ### 2. Dispatch
 
-For **Codex orchestration of background work**, install and configure the separate
-**codex-background** support utility first. If its MCP tools or registry are missing, stop and
-report the setup requirement; do not silently fall back to model-driven polling. Then invoke its
-registered `delegate_run` MCP tool once in place of the shell example below.
-Follow that skill for structured common arguments, unchanged provider flags and reattachment by
-runId. Keep the request pending until completion, then continue this skill's review and landing
-steps. Other orchestrators keep the shell workflow below.
-
 Use the bundled helper. It wraps `cursor-agent -p`, feeds the brief on stdin, captures the
 structured event stream, and writes `result.json`. (`<skill-dir>` is the installed folder containing
 this `SKILL.md`.)
 
 ```bash
 node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --cd /path/to/repo
-# read-only (plan mode — review/diagnosis, no edits):  add --read-only
+# read-only (ask mode — review/diagnosis, no edits):  add --read-only
 # write-capable without automatic command approval:   add --no-force
 # explicitly override Cursor's sandbox for this run:  add --sandbox enabled|disabled
 # pin a model from `cursor-agent models`:              add --model <name>
@@ -89,9 +81,6 @@ temp dir by default and never commits. See
 [references/dispatch-and-poll.md](references/dispatch-and-poll.md).
 
 ### 3. Wait for completion
-
-Codex using codex-background keeps the original MCP request pending: no model-driven sleep,
-status or log polling. Use `delegate_wait` only to reattach after an interrupted request.
 
 The helper blocks until Cursor finishes. Run it with the orchestrator's background-command facility,
 or background it in the shell and poll for `result.json`. A pre-run usage error exits 2 and writes no
@@ -130,7 +119,7 @@ A fresh run defaults to **write-capable with `--force`**: Cursor runs commands w
 unless your Cursor config explicitly denies them, so ordinary gates (tests, linters, builds) run
 headlessly. `--no-force` keeps the run write-capable but withholds automatic command approval;
 commands that require approval are refused because a headless run cannot prompt. `--read-only`
-switches to Cursor's **plan mode** (read-only analysis, no edits, no `--force`). The relay always
+switches to Cursor's **ask mode** (read-only analysis, no edits, no `--force`). The relay always
 passes `--trust` to keep headless runs from stalling on the workspace-trust prompt, which is why
 `--cd` must only ever point at repositories you trust. Pass `--sandbox enabled` or `--sandbox
 disabled` only when you need to override Cursor's sandbox for that dispatch. The requested value is

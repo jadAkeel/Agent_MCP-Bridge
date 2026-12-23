@@ -42,6 +42,8 @@ export function summarize(outcome) {
     // Already modified before the run: the worker may or may not have edited these too.
     dirtyBeforeRun: touched && before ? touched.filter(line => before.includes(line)) : null,
     usage: relay.usage ?? null, cost: relay.totalCostUsd ?? relay.cost ?? null,
+    // true: a run asked to be read-only changed files. null: the relay did not or could not check.
+    readOnlyViolation: typeof relay.readOnlyViolation === 'boolean' ? relay.readOnlyViolation : null,
     failure: failure(outcome, relay),
     reviewRequired: true, verification: 'not verified: review the diff and rerun the checks',
   };

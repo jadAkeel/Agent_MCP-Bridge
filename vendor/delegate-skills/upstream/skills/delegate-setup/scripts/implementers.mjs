@@ -30,7 +30,7 @@
  *     missMeansFalse?: boolean,
  *   },
  *   modelProbe: null
- *     | { args: string[], format: "lines"|"cursor"|"grok"|"table"|"commandcode" }
+ *     | { args: string[], format: "lines"|"cursor"|"grok"|"table"|"commandcode"|"trae" }
  *     | { envDir: string, homeSubdir: string, file: string, format: "codex-cache" }
  *     | { static: readonly string[] },
  *   usageProbe: null | {
@@ -135,13 +135,37 @@ export const IMPLEMENTERS = Object.freeze([
     winShell: false,
   },
   {
+    key: "mcode",
+    skill: "mcode-delegate",
+    // The official installer puts mcode in ~/.minimax-code/bin, which only a shell profile adds
+    // to PATH; MCODE_CLI names it explicitly, the same override the relay honours.
+    binary: "mcode",
+    versionArgs: ["--version"],
+    // No headless sign-in status command, and `mcode provider list` returns no model ids for the
+    // managed MiniMax providers, so auth and models stay unknown rather than guessed.
+    authProbe: null,
+    modelProbe: null,
+    // <data-dir>/v2/sessions/<yyyy>/<mm>/<dd>/<time>-session_<id>/ — one directory per session.
+    usageProbe: {
+      envDir: "MINIMAX_DATA_DIR",
+      homeSubdir: ".minimax",
+      path: ["v2", "sessions", "*", "*", "*"],
+      entry: "dir",
+      match: /-session_/,
+    },
+    // No sandbox or permissionMode dial: --permission smart|full is a per-dispatch choice, and
+    // readOnly is advisory (a prompt plus the relay tripwire).
+    supports: ["model", "effort", "timeout", "readOnly"],
+    winShell: true,
+  },
+  {
     key: "opencode",
     skill: "opencode-delegate",
     binary: "opencode",
     versionArgs: ["--version"],
-    // Exits 0 with an empty list too; a "●" row is the only auth signal, so a clean run
-    // without one is the logged-out state, not an ambiguous miss.
-    authProbe: { args: ["auth", "list"], successPattern: /^●\s/m, missMeansFalse: true },
+    // Exits 0 with an empty list too; match legacy "●" rows and credential rows ending
+    // in "stored". A clean run without either is the logged-out state.
+    authProbe: { args: ["auth", "list"], successPattern: /^●\s|\sstored\s*$/m, missMeansFalse: true },
     modelProbe: { args: ["models"], format: "lines" },
     // No usage probe: the session files under ~/.local/share/opencode/storage stopped
     // being written when OpenCode moved to opencode.db, and a session count from that
@@ -405,6 +429,47 @@ export const IMPLEMENTERS = Object.freeze([
     winShell: false,
 
   },
+  {
+    key: "devin",
+    skill: "devin-delegate",
+    // The official installer puts devin in ~/.local/bin, which only a login shell reliably
+    // adds to PATH; DEVIN_CLI names it explicitly, the same override the relay honours.
+    binary: "devin",
+    versionArgs: ["--version"],
+    authProbe: { args: ["auth", "status"], successPattern: /logged in/i, failPattern: /not logged in/i },
+    // `devin models list --format json` emits a JSON array, which none of the shared list
+    // formats parse; models stay unknown rather than guessed.
+    modelProbe: null,
+    // Sessions live in a sqlite database (~/.local/share/devin/sessions.db); counting them
+    // would mean opening conversation content, so usage stays unknown.
+    usageProbe: null,
+    // --sandbox is a Research Preview per-dispatch flag, not a fleet dial; permissionMode is
+    // Devin's own --permission-mode; readOnly maps to --permission-mode normal plus a tripwire.
+    supports: ["model", "permissionMode", "timeout", "readOnly"],
+    winShell: false,
+  },
+  {
+    key: "trae",
+    skill: "trae-delegate",
+    binary: "traecli",
+    versionArgs: ["--version"],
+    // traecli is a Codex fork and, like codex, writes login status to stderr
+    // (stdout stays empty), so the probe must read stderr.
+    authProbe: {
+      args: ["login", "status"],
+      successPattern: /logged in/i,
+      failPattern: /not logged in/i,
+    },
+    // `traecli models` prints nothing usable, but `traecli debug models` renders
+    // the account's catalog as JSON ({"models":[{"slug":...}, ...]}). It needs a
+    // signed-in session, and fails gracefully to an empty list when there is none.
+    modelProbe: { args: ["debug", "models"], format: "trae" },
+    // No verified one-per-session local store; TRAE CLI keeps its state in
+    // ~/.trae/cli/*.sqlite, which this script must not open. Unknown, not guessed.
+    usageProbe: null,
+    supports: ["model", "permissionMode", "sandbox", "timeout", "readOnly"],
+    winShell: true,
+  },
 ]);
 
 /** Prototype-free map so names like "toString" cannot pass as implementers. */
@@ -437,6 +502,13 @@ export const QODER_PERMISSION = Object.freeze([
  * the same reason, so a lane must not be able to select one either.
  */
 export const ZCODE_MODE = Object.freeze(["plan", "yolo"]);
+/**
+ * Devin's --permission-mode, carried as the `permissionMode` dial. `auto` is an
+ * alias of `normal`; `yolo`/`bypass` are aliases of `dangerous`. `autonomous` is
+ * selected by the `--sandbox` flag (a per-dispatch choice, not a lane dial), so
+ * it is not listed here. Keep in lockstep with devin-delegate's PERMISSION_MODES.
+ */
+export const DEVIN_PERMISSION = Object.freeze(["normal", "auto", "accept-edits", "smart", "dangerous", "yolo", "bypass"]);
 /** Positive h/m/s duration, same shape relays accept. */
 export const TIMEOUT_RE = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/;
 
@@ -453,6 +525,8 @@ export const MODEL_TOKEN = Object.freeze({
   shellSafe: /^[A-Za-z0-9][A-Za-z0-9._:\/-]*$/,
   /** Keep in lockstep with opencode-delegate MODEL_TOKEN: adds # for provider/model#variant (opencode 2.x), plus @ and ~ for catalog ids (@cf/..., model@default, ~vendor/model-latest). */
   opencode: /^[A-Za-z0-9][A-Za-z0-9._:@~\/#-]*$/,
+  /** Keep in lockstep with mcode-delegate SAFE_MODEL: shell-safe plus # for provider/model#variant. */
+  mcode: /^[A-Za-z0-9][A-Za-z0-9._:\/#-]*$/,
 });
 
 export const CONFIG_VERSION = "delegate-fleet.v1";

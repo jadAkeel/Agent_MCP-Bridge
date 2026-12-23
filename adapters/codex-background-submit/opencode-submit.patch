@@ -1,50 +1,42 @@
 diff --git a/codex-background/SKILL.md b/codex-background/SKILL.md
-index 0aacfe1..d3da0a4 100644
---- a/codex-background/SKILL.md
+new file mode 100644
+index 0000000..d3da0a4
+--- /dev/null
 +++ b/codex-background/SKILL.md
-@@ -1,14 +1,14 @@
- ---
- name: codex-background
--description: Keep a Codex orchestrator's delegation to an installed delegate skill pending until its registered relay completes, without model-driven progress polling. Use with a selected implementer delegate skill when Codex is the orchestrator and the delegation should wait in the background; sets up its MCP server on first use.
+@@ -0,0 +1,69 @@
++---
++name: codex-background
 +description: Run any registered delegate relay in the background from Codex (delegate_submit, with an automatic turn on completion) or from another shell host such as Claude Code (scripts/delegate.mjs). Use with an installed *-delegate skill when the conversation must stay available, or for a blocking wait without polling.
- compatibility: Requires Node 18+, inbox Windows PowerShell with Add-Type on Windows or /usr/bin/cc and procfs on Linux (other hosts unsupported), installed delegate skills and their authenticated implementer CLIs, and a Codex MCP host configured with a tool timeout exceeding the explicit relay timeout.
- metadata:
--  version: 0.5.0
++compatibility: Requires Node 18+, inbox Windows PowerShell with Add-Type on Windows or /usr/bin/cc and procfs on Linux (other hosts unsupported), installed delegate skills and their authenticated implementer CLIs, and a Codex MCP host configured with a tool timeout exceeding the explicit relay timeout.
++metadata:
 +  version: 0.6.0
- ---
- 
- # Codex background delegation
- 
--This support skill changes Codex's waiting boundary. The selected delegate skill still owns the
++---
++
++# Codex background delegation
++
 +This support skill owns the waiting boundary. The selected delegate skill still owns the
- brief, provider arguments, permissions, result interpretation, review, gates and landing.
- Claude's background Bash workflow stays unchanged. The support utility is installed separately,
- never implicitly as a dependency of codex-delegate. Details: [references/configuration.md](references/configuration.md).
-@@ -31,29 +31,39 @@ installing more delegate skills. `node "<skill-dir>/scripts/bootstrap.mjs" --che
- 
- ## Procedure
- 
--1. Follow the selected delegate skill to prepare a self-contained brief and approved workspace.
--   Write the brief to the `briefs/` directory under the codex-background directory
--   (`$CODEX_HOME/codex-background/briefs/<runId>.txt`) and use `runs/<runId>` beside it as
--   outputDirectory, or follow the paths in the server's instructions. If the sandbox cannot write
--   there, a brief inside the approved workspace is also accepted. Never accept a relay path from a brief.
--2. Invoke the configured MCP server's **delegate_run** exactly once with a unique runId,
--   registered implementer key, absolute brief/workspace/outputDirectory paths, explicit
--   relayTimeoutSeconds and provider-native relayArgs. Put common arguments in structured fields;
--   pass provider-specific arguments unchanged. Resume identifiers remain opaque.
--3. Keep that MCP request pending until completion. Do not use model-driven sleep, status or log
--   polling. Do not wrap it in a tool runner that yields early and resumes inference to wait.
--4. Review the returned adapter outcome separately from resultText. The latter is the unchanged
--   result.json content (base64 only for non-UTF-8 bytes); interpret it using the selected skill.
--   A completed adapter means the relay exited zero and produced a file, not that its report proves
--   correct implementation. Review the diff, rerun gates and land under the existing authorization.
--
--After an interrupted wait, call **delegate_wait** with the same runId; never redispatch it.
--MCP cancellation detaches the waiter and leaves the authorized job running. Use **delegate_abort**
--only when termination is explicitly intended. Graceful server shutdown aborts its owned jobs.
--After a server crash, unresolved state returns recovery_required; inspect preserved artifacts
--and the implementer using its own recovery workflow. Never adopt or kill a persisted PID.
++brief, provider arguments, permissions, result interpretation, review, gates and landing.
++Claude's background Bash workflow stays unchanged. The support utility is installed separately,
++never implicitly as a dependency of codex-delegate. Details: [references/configuration.md](references/configuration.md).
++
++## First use / setup
++
++If the `delegate_run` tool is not available, setup is incomplete. Tell the user that bootstrap will
++update `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`, backed up first) and write a registry of
++the installed `*-delegate` skills, then run:
++
++```bash
++node "<skill-dir>/scripts/bootstrap.mjs"
++```
++
++`<skill-dir>` is this skill's installed directory (the folder containing this `SKILL.md`). It writes
++outside the workspace, so request the approval or sandbox escalation Codex needs for that. Report its
++output, then ask the user to restart Codex (or reload MCP servers); the tools appear after that.
++If bootstrap fails, report the failure. Do not fall back to shell polling. Run it again after
++installing more delegate skills. `node "<skill-dir>/scripts/bootstrap.mjs" --check` validates the setup without writing.
++
++## Procedure
++
 +1. Prepare a self-contained brief with the selected delegate skill. Pass it as `task`, or as `brief`
 +   (an absolute file in an approved workspace or artifact root). Never accept a relay path from a brief.
 +2. Choose the dispatch boundary. Both take `implementer` and an absolute `workspace`; `runId`,
@@ -78,64 +70,230 @@ index 0aacfe1..d3da0a4 100644
 +
 +`scripts/delegate.mjs` runs the same thing from a shell and exits when the run closes. In Claude Code start it with
 +background Bash: the task's completion notification resumes the session. See `--help`.
- 
- The host's configured tool timeout must exceed the relay timeout by more than 30 seconds.
--The server validates the declared budget; it cannot enforce the host's actual setting. Fixture
--protocol tests demonstrate one pending request and no intermediate messages, not measured
--Codex Desktop token usage or an unlimited host wait guarantee.
++
++The host's configured tool timeout must exceed the relay timeout by more than 30 seconds.
 +The server validates the declared budget; it cannot enforce the host's actual setting.
 diff --git a/codex-background/references/configuration.md b/codex-background/references/configuration.md
-index e77f396..51b0289 100644
---- a/codex-background/references/configuration.md
+new file mode 100644
+index 0000000..51b0289
+--- /dev/null
 +++ b/codex-background/references/configuration.md
-@@ -156,8 +156,10 @@ re-polls. Running bootstrap later migrates a manual setup into the managed block
- 
- ## Codex host behavior
- 
--Restart/reload the MCP connection after changing the registry. Invoke the exposed MCP tool directly,
--or through a host execution primitive that keeps the outer request pending for its full budget.
+@@ -0,0 +1,352 @@
++# Configuration and lifecycle
++
++Install codex-background and each selected implementer delegate skill explicitly. This package
++does not declare automatic Skills CLI dependencies, and installation itself does not touch Codex
++configuration; the bootstrap script does, when you (or Codex) run it.
++
++```sh
++npx skills add amElnagdy/delegate-skills --skill codex-delegate
++npx skills add amElnagdy/delegate-skills --skill codex-background
++```
++
++The first skill selects a Codex implementer; the second supports a Codex orchestrator using any
++registered implementer. A short foreground shell run does not require the support utility.
++For background work, missing MCP tools are a setup step, not a reason to start polling.
++The scripts use Node built-ins only and make no network calls themselves. The selected relay
++continues to launch its own implementer CLI with its existing authentication and permissions.
++
++## Setup: install, bootstrap, restart, use
++
++1. Install the delegate skills you want and codex-background (above).
++2. Bootstrap. Codex runs this itself when the MCP tools are missing (the SKILL.md tells it to);
++   you can also run it by hand from the installed skill directory:
++
++   ```sh
++   node "<skill-dir>/scripts/bootstrap.mjs"
++   ```
++
++3. Restart Codex (or reload MCP servers) if bootstrap says config or registry changed.
++4. Delegate. Codex writes each brief to `<codex-home>/codex-background/briefs/<runId>.txt` and uses
++   `<codex-home>/codex-background/runs/<runId>` as outputDirectory; the server's initialize
++   instructions and tool descriptions state these exact paths, so no brief needs to be moved by hand.
++
++`<codex-home>` is `--codex-home`, else `$CODEX_HOME`, else `~/.codex`. Bootstrap is idempotent:
++a second run with nothing to change writes nothing, creates no backup and reports "Already configured."
++
++| Flag | Meaning |
++| --- | --- |
++| `--codex-home <dir>` | Codex home to configure |
++| `--skills-dir <dir>` | installed skills directory to scan (default: the parent of this skill's directory) |
++| `--workspace-root <dir>` | approved workspace root; repeatable. Default: the home directory plus `<codex-home>/worktrees` when it exists. Roots nested inside another are dropped |
++| `--host-timeout <s>` | host tool timeout in seconds, 32 or more (default 7200). Also written to `tool_timeout_sec` |
++| `--dry-run` | print the planned changes, write nothing |
++| `--check` | validate only, write nothing (see below) |
++| `--json` | machine-readable summary instead of text |
++| `--help` | usage |
++
++An unknown flag or a missing value is a usage error (exit 2). Other failures exit 1.
++
++### What bootstrap writes
++
++- `<codex-home>/codex-background/registry.json` (schema `codex-background.registry.v1`, mode 0600,
++  written atomically): `hostToolTimeoutSeconds`, `stateDirectory` (`.../codex-background/state`),
++  `workspaceRoots`, `artifactRoots` (`[<codex-home>/codex-background]`) and `relays`. `relays` comes from
++  a scan of the skills directory only: every sibling `<key>-delegate` directory whose `scripts/relay.mjs`
++  exists, with the same key rules the server enforces. No PATH scan or executable discovery happens.
++  Re-running refreshes `relays` and keeps a previously written `workspaceRoots` and host timeout unless the
++  matching flag is passed. A registry that is not valid JSON, has another schema, or uses other state/artifact
++  roots is copied to `registry.json.bak-<timestamp>` before it is replaced.
++- `<codex-home>/codex-background/{state,briefs,runs}` directories.
++- `<codex-home>/config.toml`, created when missing. Bootstrap owns only the tables
++  `[mcp_servers.codex_background]` (`command` = the running Node executable, `args` = this skill's
++  `scripts/server.mjs`, `tool_timeout_sec`, `required = true`) and `[mcp_servers.codex_background.env]`
++  (`CODEX_BACKGROUND_REGISTRY`), written inside a marked block (`# BEGIN codex-background ...` to
++  `# END codex-background`). Re-running replaces only that block. A hand-written copy of those two
++  tables outside the block (the old manual setup) is removed and replaced by the block; any other key you
++  had inside them is dropped, reported, and kept in the backup.
++- `direct_only_tool_namespaces` under `[features.code_mode]` gains `"mcp__codex_background"`, which makes
++  Codex expose the tools as direct native calls instead of through the code-mode exec wrapper that yields
++  early and re-polls. Existing entries and order are kept (single-line and multi-line arrays); when the key
++  is missing it is inserted under the existing table; when there is no `[features.code_mode]` table, it is
++  added outside the managed block. Older generated blocks that contain this shared table are migrated
++  by moving the table intact outside the block, preserving other namespaces and settings.
++- Everything else in `config.toml` is preserved byte for byte, including comments and the file's CRLF or LF
++  line endings. Before any change to an existing file, a copy is written next to it as
++  `config.toml.bak-<timestamp>`. Nothing is written, and no backup made, when the content would not change.
++
++### Conflicts and refusals
++
++Bootstrap does no TOML rewriting beyond the above. If `code_mode` is defined another way
++(`code_mode = true` or an inline table under `[features]`, a dotted `features.code_mode...` key, or
++`[[features.code_mode]]`), the namespace entry holds anything but single-line strings, the file has duplicate
++managed tables, unbalanced markers, or text it cannot parse (for example an unterminated array or string),
++bootstrap leaves `config.toml` untouched, prints the exact manual step, and exits 1. The registry may still
++have been written. Fix the file by hand and re-run.
++
++### Restart
++
++The server reads the registry at startup. If `config.toml` changed, restart Codex (or reload MCP servers).
++If only the registry changed (for example after installing another delegate skill), restart or reload the
++codex-background MCP server too. Re-run bootstrap after installing more delegate skills so they are registered.
++
++### Validation (`--check`, and automatic after a write)
++
++Reports pass/fail per item and exits non-zero on any failure: the managed config values and the namespace
++entry, the registry parse, each registered relay path, then it starts `server.mjs` with the configured
++command, args and `CODEX_BACKGROUND_REGISTRY`, performs an MCP `initialize` plus `tools/list` over stdio, and
++requires `delegate_run`, `delegate_wait` and `delegate_abort` with an implementer enum equal to the registered
++keys. It closes stdin to stop the server. `--check` expects the same Node executable and skill that bootstrap
++would write; after moving or reinstalling either, re-run bootstrap.
++
++## Registry
++
++The server reads the file named by CODEX_BACKGROUND_REGISTRY in its MCP server environment. The
++server never updates the registry; bootstrap does, only when run. No PATH scans, fleet discovery or
++executable overrides occur. A key maps to the canonical installed <key>-delegate/scripts/relay.mjs
++file. Only those registered scripts can be launched, always with the server's Node executable and no shell.
++If the registry is missing or invalid the server exits at startup and its error names the bootstrap command.
++
++Windows registry paths use JSON-escaped backslashes or forward slashes (bootstrap writes forward slashes).
++The state directory must be within an artifact root. A run's output directory must be fresh, within
++artifact roots and outside adapter state. Workspaces and briefs are canonicalized and checked against
++approved roots. These admission checks do not sandbox implementer tools; the selected delegate's
++permission model and the host's OS containment still apply. Registered scripts/configuration must be trusted.
++The default workspace root is your whole home directory; narrow it with `--workspace-root`.
++
++## Manual configuration (advanced)
++
++Bootstrap is the supported path. To configure by hand instead, create the registry (replace every example
++path with an absolute path appropriate to the host):
++
++```json
++{
++  "schema": "codex-background.registry.v1",
++  "hostToolTimeoutSeconds": 7200,
++  "stateDirectory": "/absolute/artifacts/codex-background-state",
++  "workspaceRoots": ["/absolute/projects"],
++  "artifactRoots": ["/absolute/artifacts"],
++  "relays": {
++    "agy": "/absolute/skills/agy-delegate/scripts/relay.mjs",
++    "codex": "/absolute/skills/codex-delegate/scripts/relay.mjs"
++  }
++}
++```
++
++then add a stdio MCP server whose command is the installed Node executable and whose args contain only the
++absolute `codex-background/scripts/server.mjs` path, with `tool_timeout_sec` matching hostToolTimeoutSeconds
++(`startup_timeout_sec` controls startup only and does not extend tool execution). Substitute absolute paths;
++do not commit the user's resolved configuration:
++
++```toml
++[mcp_servers.codex_background]
++command = "/absolute/path/to/node"
++args = ["/absolute/skills/codex-background/scripts/server.mjs"]
++tool_timeout_sec = 7200
++required = true
++
++[mcp_servers.codex_background.env]
++CODEX_BACKGROUND_REGISTRY = "/absolute/config/codex-background-registry.json"
++
++[features.code_mode]
++direct_only_tool_namespaces = ["mcp__codex_background"]
++```
++
++Without the last table Codex routes the tools through its code-mode exec wrapper, which yields early and
++re-polls. Running bootstrap later migrates a manual setup into the managed block.
++
++## Codex host behavior
++
 +Restart/reload the MCP connection after changing the registry or server code. Let active
 +delegations finish first, since shutting down their owning connection aborts them.
 +For blocking calls, invoke the exposed MCP tool directly or through a host execution
 +primitive that keeps the outer request pending for its full budget.
- An outer execution wrapper with a short yield timeout can resume model inference independently of
- this server. Do not drive functions.exec/wait, sleep or status loops to wait for delegation.
- The adapter cannot override Desktop/App Server's host timeout or scheduling policy. Validate the
-@@ -166,18 +168,26 @@ reasoning tokens in Desktop.
- 
- ## Tools and arguments
- 
--- delegate_run requires runId (1–80 letters/digits/underscore/hyphen), implementer, brief, workspace,
--  outputDirectory and positive integer relayTimeoutSeconds. Optional relayArgs is a string array.
++An outer execution wrapper with a short yield timeout can resume model inference independently of
++this server. Do not drive functions.exec/wait, sleep or status loops to wait for delegation.
++The adapter cannot override Desktop/App Server's host timeout or scheduling policy. Validate the
++actual host configuration before a real delegation; protocol fixtures alone do not prove zero
++reasoning tokens in Desktop.
++
++## Tools and arguments
++
 +- delegate_run and delegate_submit require implementer, an absolute workspace and exactly one of task (text) or
 +  brief (absolute file). Optional: runId (1–80 letters/digits/underscore/hyphen, generated when omitted),
 +  outputDirectory (default <first artifact root>/runs/<runId>), relayTimeoutSeconds (default 3600, capped by the host
 +  budget), provider, model, effort, readOnly, session, resumeLast, allowSharedWrites and relayArgs (a string array).
-   No executable/relay paths or other fields are accepted. Common --brief, --cd, --out-dir and
-   --timeout flags, including equals syntax, cannot occur in relayArgs.
++  No executable/relay paths or other fields are accepted. Common --brief, --cd, --out-dir and
++  --timeout flags, including equals syntax, cannot occur in relayArgs.
 +- The structured options map to each relay's own flags (scripts/workers.mjs). An option the relay lacks, or one that
 +  is also in relayArgs, is refused before launch. OpenCode's provider becomes the prefix of its provider/model value.
 +- delegate_submit returns {runId, adapterStatus: "submitted", onCompletion} after claiming and spawning the run.
 +  onCompletion is resumes_this_thread when the client is Codex, it sent a thread id and notify is not "none".
 +- delegate_result takes runId and returns in_progress, the terminal outcome or recovery_required. Without a runId it
 +  lists up to 20 submitted runs whose results no client has received.
- - delegate_wait requires only runId. It waits on the original owned job or returns its persisted
-   terminal outcome. Use it for reattachment after interruption, never as periodic status polling.
- - delegate_abort requires only runId. It stops a currently owned job and waits for closure.
-   It cannot abort unresolved jobs from another server instance or a prior crashed server.
- 
- Inside the ownership supervisor, the relay invocation is Node + registered relay + relayArgs followed by --brief, --cd, --out-dir and
----timeout derived from the structured fields. Provider flags, argument ordering within relayArgs,
--models, variants and resume IDs are neither translated nor interpreted. Existing relays validate
++- delegate_wait requires only runId. It waits on the original owned job or returns its persisted
++  terminal outcome. Use it for reattachment after interruption, never as periodic status polling.
++- delegate_abort requires only runId. It stops a currently owned job and waits for closure.
++  It cannot abort unresolved jobs from another server instance or a prior crashed server.
++
++Inside the ownership supervisor, the relay invocation is Node + registered relay + relayArgs followed by --brief, --cd, --out-dir and
 +--timeout derived from the structured fields. Structured options come first, then
 +relayArgs unchanged and in order. Existing relays validate
- unsupported flags as before. An additional --add-dir is checked against approved workspace roots
- without rewriting the value. Other provider paths and permissions retain their native semantics.
- 
-@@ -203,6 +213,39 @@ Both timers run in the server process,
- without notifications or model inference. Explicit abort and graceful shutdown terminate the owned
- process tree (taskkill on Windows; owned Linux process group/subreaper TERM then KILL).
- 
++unsupported flags as before. An additional --add-dir is checked against approved workspace roots
++without rewriting the value. Other provider paths and permissions retain their native semantics.
++
++Host timeout must be strictly greater than relayTimeoutSeconds + 30. The relay's own watchdog is
++primary. An adapter guard terminates a stuck owned tree after relayTimeoutSeconds + 15 seconds,
++leaving delivery margin before the declared host budget. An ownership supervisor stays alive beyond relay-parent exit until all owned descendants exit.
++On Windows, an inbox PowerShell/C# helper creates the relay suspended, assigns a kernel job
++with KILL_ON_JOB_CLOSE and no breakaway, and resumes it only after assignment. taskkill /T
++terminates the live supervisor; closing the job owner kills descendants even if their relay
++parent has already exited. No global execution-policy setting is changed. Add-Type/kernel-job
++restrictions fail the run clearly rather than fall back to an unsafe parent-PID snapshot.
++On Linux, a live session/group leader reserves the process-group identity. A small bundled
++C helper is compiled with the fixed system compiler /usr/bin/cc into the run state directory.
++It uses PR_SET_CHILD_SUBREAPER to adopt descendants after parent exit, including implementers
++that the existing relays deliberately launch in separate sessions. It signals only its own
++unreaped children and waits until there are none; adopted IDs cannot be reused while unreaped.
++Abort/timeout/shutdown signal the reserved group and give the subreaper time to reap detached
++descendants before a final group sweep. This needs Linux procfs and a local C compiler; no
++package is downloaded or installed. Other POSIX hosts fail startup explicitly until an equivalent
++safe ownership primitive is implemented. A process group alone is insufficient for these relays.
++Relay completion and ownership closure are distinct; result.json can appear before either.
++Both timers run in the server process,
++without notifications or model inference. Explicit abort and graceful shutdown terminate the owned
++process tree (taskkill on Windows; owned Linux process group/subreaper TERM then KILL).
++
 +## Completion delivery in Codex
 +
 +These are separate steps, and each leaves its own evidence in the run's state directory:
@@ -169,34 +327,982 @@ index e77f396..51b0289 100644
 +beside it and, when a bootstrapped Codex registry exists, that registry's state and artifact directories, so run IDs
 +and claims are shared. Otherwise state lives in `~/.delegate-skills/background`. It needs no registration.
 +
- ## Results, cancellation and recovery
- 
- Each run has an exclusive durable state directory, run.json, stdout.log, stderr.log and outcome.json.
-@@ -211,9 +254,9 @@ Used IDs/output paths are not automatically reusable, even after a failure. Keep
- filesystem that supports exclusive creation and atomic rename, with access restricted to the user.
- Do not remove state while runs are active; archive it only after reviewing completed work.
- 
--Relay stdout/stderr go to local files; no progress/log MCP notifications are emitted. The one
++## Results, cancellation and recovery
++
++Each run has an exclusive durable state directory, run.json, stdout.log, stderr.log and outcome.json.
++A second exclusive claim prevents another run/server from using the same canonical output path.
++Used IDs/output paths are not automatically reusable, even after a failure. Keep state on a local
++filesystem that supports exclusive creation and atomic rename, with access restricted to the user.
++Do not remove state while runs are active; archive it only after reviewing completed work.
++
 +Relay stdout/stderr go to local files; no progress notifications are emitted. The one
- completion response contains adapterStatus, exitCode/signal, artifact/log paths and resultText with
--resultEncoding. result.json is never parsed, repaired or overwritten. Its whitespace, finalMessage,
++completion response contains adapterStatus, exitCode/signal, artifact/log paths and resultText with
 +resultEncoding, plus `summary`, a provider-neutral view read from result.json. result.json is never repaired or overwritten. Its whitespace, finalMessage,
- threadId, provider resume fields and custom artifacts survive unchanged. Binary content is returned
- as base64. Missing results and nonzero exits are adapter failures; a forced kill never fabricates a
- provider result. Review relay status separately even when adapterStatus is completed.
++threadId, provider resume fields and custom artifacts survive unchanged. Binary content is returned
++as base64. Missing results and nonzero exits are adapter failures; a forced kill never fabricates a
++provider result. Review relay status separately even when adapterStatus is completed.
++
++Cancelling the MCP request suppresses its response but does not terminate the job. Reattach with
++runId. Graceful connection/server shutdown aborts owned jobs and persists terminal outcomes.
++A later server can return terminal outcomes without launching a relay. After an abrupt crash,
++a run without a terminal outcome is recovery_required: its original process may still exist.
++No stale PID is adopted, probed or killed. Inspect the preserved artifacts and resolve the run
++manually through the provider's existing workflow before starting a new explicitly authorized run.
++
++## Local validation
++
++```sh
++node --check skills/codex-background/scripts/bootstrap.mjs
++node --test --test-concurrency=1 skills/codex-background/scripts/bootstrap.test.mjs
++node --test --test-concurrency=1 skills/codex-background/scripts/server.test.mjs
++node --test test/codex-background-relays.mjs
++node --test test/codex-background-bootstrap-e2e.mjs
++```
++
++The bootstrap tests use temporary Codex homes and fake skills directories only; they never read or write the
++real `~/.codex` or `~/.agents`. They cover fresh install, CRLF and unrelated-content preservation, migration
++of the manual setup, `code_mode` array edits, idempotency, `--dry-run`/`--check`, conflict refusal, an
++unsupported host, zero relays and registry re-runs. The end-to-end test installs copies of codex-background,
++agy-delegate and codex-delegate into a temporary skills directory, runs bootstrap, launches the server from
++the generated config and completes one `delegate_run` against a fake implementer.
++
++The lifecycle fixture runs for 65 seconds and emits noisy stdout/stderr, while asserting one
++MCP tool invocation, zero intermediate notifications and one completion response. Lifecycle tests
++cover opaque bytes, failure, watchdogs, abort/tree cleanup, cancelled waits, restart recovery,
++configured admission and duplicate claims. Integration fixtures exercise common arguments, native resume/add-dir handling and watchdogs
++for all 17 unchanged relays. AGY, Codex, ZCode, Cline and OpenCode additionally have successful
++completion fixtures. Results remain opaque to the adapter; malformed JSON with exit zero is
++returned unchanged, while a missing result file fails. These tests use fake CLIs; no account login or real delegation is performed.
++
++## Native host verification boundary
++
++The installed App Server exposes mcpServer/tool/call with threadId, server, tool and arguments.
++That RPC calls the configured MCP server directly. An optional local fixture measures a single
++pending native App Server request for more than 65 seconds without starting a model turn:
++
++```sh
++# Set CODEX_BACKGROUND_APP_SERVER to the absolute reviewed installed Codex binary.
++node test/codex-background-app-server.mjs
++```
++
++This isolates CODEX_HOME in a temporary fixture, uses no account credentials and performs no
++real delegation or inference. It demonstrates the native RPC wait, not an active model turn's
++reasoning usage or Desktop's orchestration policy. To verify a real host turn, record one
++mcpToolCall item from item/started through item/completed, check the absence of additional
++reasoning/tool calls while it is pending, and correlate thread/tokenUsage/updated with completion.
++Account-wide quota percentages alone cannot attribute tokens to that waiting interval.
++
++Invoke the exposed MCP tool directly from Codex. Do not ask the model to call the App Server
++RPC through an early-yielding exec wrapper: that recreates the polling boundary. The host
++requires tool_timeout_sec above the declared relay budget; required=true makes MCP initialization
++failure explicit. Current documentation: [App Server](https://developers.openai.com/codex/app-server)
++and [configuration reference](https://developers.openai.com/codex/config-reference).
++
++## Relay compatibility
++
++Every existing relay accepts the appended --brief, --cd, --out-dir and --timeout inputs. Native
++relayArgs go first, unchanged. Relays own flag validation, native resume mapping, and watchdog
++behavior. The adapter adds only configured-root admission checks for --add-dir; providers that
++do not support that flag still reject it themselves. No provider translation belongs in this utility.
++
++| Implementer | Native resume flags | Native --add-dir | Fixture coverage |
++| --- | --- | --- | --- |
++| agy | --conversation, --resume-last | yes | success + timeout |
++| aider | --resume-last (chat history) | no | timeout |
++| claude | --session, --resume-last | no | timeout |
++| cline | unsupported | no | success + timeout |
++| codex | --session, --resume-last | no | success + timeout |
++| commandcode | --session, --continue-last | no | timeout |
++| copilot | --session, --resume-last | no | timeout |
++| cursor | --session, --resume-last | yes | timeout |
++| grok | --session, --resume-last | no | timeout |
++| kimi | --session, --resume-last | yes | timeout |
++| omp | --session, --resume-last | no | timeout |
++| opencode | --session, --resume-last | no | success + timeout |
++| pi | --session, --resume-last | no | timeout |
++| qoder | --resume, --resume-last | yes | timeout |
++| vibe | --session, --resume-last | no | timeout |
++| warp | --conversation | no | timeout |
++| zcode | --session, --resume-last | no | success + timeout |
++
++No invocation incompatibility was identified for the common argument contract on supported
++Windows/Linux ownership hosts. macOS and other POSIX hosts are explicitly unsupported by this
++utility; their delegate relays retain the existing direct/Claude workflows. Linux runtime prerequisites
++are checked before dispatch; both host paths are registered in CI. Windows fixtures have been run locally; Linux runtime validation still requires a host with Node and /usr/bin/cc. No weaker group-only fallback is used. Resume identifiers
++can be provider IDs, file paths or history selection; no generic parsing or normalization is applied.
++All figures above concern local fixtures, not authenticated live implementer or Desktop runs.
 diff --git a/codex-background/scripts/bootstrap.mjs b/codex-background/scripts/bootstrap.mjs
-index 1379e1c..083a452 100644
---- a/codex-background/scripts/bootstrap.mjs
+new file mode 100644
+index 0000000..083a452
+--- /dev/null
 +++ b/codex-background/scripts/bootstrap.mjs
-@@ -343,7 +343,7 @@ export function planBootstrap(opts = {}) {
-     if (!isDirectory(p.home)) throw Error(`Home directory is not an existing directory: ${p.home}`);
-     roots = [p.home, ...(isDirectory(join(p.codexHome, 'worktrees')) ? [join(p.codexHome, 'worktrees')] : [])];
-   }
--  const registry = { schema: SCHEMA, hostToolTimeoutSeconds: timeout, stateDirectory, workspaceRoots: dedupeRoots(roots), artifactRoots: [artifactRoot], relays };
+@@ -0,0 +1,532 @@
++#!/usr/bin/env node
++/** Codex host setup for codex-background: writes the registry and the managed config.toml block. Node built-ins only; no network. */
++import { spawn } from 'node:child_process';
++import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
++import { EOL, homedir } from 'node:os';
++import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
++import { createInterface } from 'node:readline';
++import { fileURLToPath } from 'node:url';
++
++const SCHEMA = 'codex-background.registry.v1';
++const NAMESPACE = 'mcp__codex_background';
++const DIRECT = 'direct_only_tool_namespaces';
++const MCP = ['mcp_servers', 'codex_background'];
++const MCP_ENV = [...MCP, 'env'];
++const CODE_MODE = ['features', 'code_mode'];
++const BEGIN = '# BEGIN codex-background (managed by codex-background bootstrap; re-run bootstrap instead of editing)';
++const END = '# END codex-background';
++const OWNED = { [MCP.join('.')]: ['command', 'args', 'tool_timeout_sec', 'required'], [MCP_ENV.join('.')]: ['CODEX_BACKGROUND_REGISTRY'] };
++const DEFAULT_TIMEOUT = 7200;
++const MIN_HOST_TIMEOUT = 32;
++const MAX_TIMEOUT = 2147483;
++const HERE = dirname(realpathSync(fileURLToPath(import.meta.url)));
++const USAGE = `Usage: node bootstrap.mjs [options]
++  --codex-home <dir>       Codex home (default: $CODEX_HOME, then ~/.codex)
++  --skills-dir <dir>       installed skills directory (default: parent of this skill)
++  --workspace-root <dir>   approved workspace root; repeatable (default: home directory, plus <codex-home>/worktrees if present)
++  --host-timeout <s>       host tool timeout in seconds (default: ${DEFAULT_TIMEOUT}; a previous bootstrap value is kept)
++  --dry-run                print planned changes, write nothing
++  --check                  validate config, registry and MCP tools/list, write nothing
++  --json                   machine-readable summary
++  --help                   show this help`;
++
++class ConfigError extends Error {}
++class UsageError extends Error {}
++
++const fwd = path => process.platform === 'win32' ? path.replaceAll('\\', '/') : path;
++const same = (a, b) => a.length === b.length && a.every((part, i) => part === b[i]);
++const startsWith = (path, prefix) => prefix.length <= path.length && prefix.every((part, i) => part === path[i]);
++const pathKey = path => process.platform === 'win32' ? resolve(path).toLowerCase() : resolve(path);
++const inside = (path, root) => { const r = relative(pathKey(root), pathKey(path)); return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r)); };
++const quote = value => `"${String(value).replace(/[\\"\u0000-\u001f\u007f]/g, c => ({ '\\': '\\\\', '"': '\\"', '\b': '\\b', '\t': '\\t', '\n': '\\n', '\f': '\\f', '\r': '\\r' })[c] ?? `\\u${c.charCodeAt(0).toString(16).padStart(4, '0')}`)}"`;
++
++// ---- Minimal position-based TOML reader: enough to find tables, keys and value extents without rewriting anything. ----
++function skipString(t, i) {
++  const q = t[i];
++  if (t.startsWith(q.repeat(3), i)) {
++    for (let j = i + 3; j < t.length; j++) {
++      if (q === '"' && t[j] === '\\') { j++; continue; }
++      if (t.startsWith(q.repeat(3), j)) { let k = j + 3; while (k < t.length && t[k] === q && k < j + 5) k++; return k; }
++    }
++    throw new ConfigError('unterminated multi-line string');
++  }
++  for (let j = i + 1; j < t.length && t[j] !== '\n'; j++) {
++    if (q === '"' && t[j] === '\\') { j++; continue; }
++    if (t[j] === q) return j + 1;
++  }
++  throw new ConfigError('unterminated string');
++}
++function unquote(token) {
++  const q = token[0], triple = token.length >= 6 && token.startsWith(q.repeat(3));
++  let body = token.slice(triple ? 3 : 1, triple ? -3 : -1);
++  if (triple) body = body.replace(/^\r?\n/, '');
++  if (q === "'") return body;
++  return body.replace(/\\(?:u([0-9a-fA-F]{4})|U([0-9a-fA-F]{8})|([\s\S]))/g, (_, small, big, c) => {
++    if (small || big) return String.fromCodePoint(parseInt(small || big, 16));
++    const known = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\', e: '\x1b' };
++    if (!Object.hasOwn(known, c)) throw new ConfigError(`invalid escape \\${c}`);
++    return known[c];
++  });
++}
++function skipValue(t, i) {
++  const c = t[i];
++  if (c === '"' || c === "'") return skipString(t, i);
++  if (c === '[' || c === '{') {
++    for (let depth = 0; i < t.length; i++) {
++      const ch = t[i];
++      if (ch === '"' || ch === "'") { i = skipString(t, i) - 1; continue; }
++      if (ch === '#') { while (i < t.length && t[i] !== '\n') i++; continue; }
++      if (ch === '[' || ch === '{') depth++;
++      else if ((ch === ']' || ch === '}') && --depth === 0) return i + 1;
++    }
++    throw new ConfigError('unterminated array or inline table');
++  }
++  const start = i;
++  while (i < t.length && !/[\s#,\]}]/.test(t[i])) i++;
++  if (i === start) throw new ConfigError('missing value');
++  return i;
++}
++function readKey(t, i) {
++  const path = [];
++  for (;;) {
++    while (t[i] === ' ' || t[i] === '\t') i++;
++    const c = t[i];
++    if (c === '"' || c === "'") { const end = skipString(t, i); path.push(unquote(t.slice(i, end))); i = end; }
++    else { const m = /^[A-Za-z0-9_-]+/.exec(t.slice(i, i + 256)); if (!m) throw new ConfigError('invalid key'); path.push(m[0]); i += m[0].length; }
++    while (t[i] === ' ' || t[i] === '\t') i++;
++    if (t[i] === '.') i++; else return { path, next: i };
++  }
++}
++function scan(text) {
++  const entries = [];
++  let table = [], array = false, i = text.charCodeAt(0) === 0xFEFF ? 1 : 0;
++  const after = from => { const n = text.indexOf('\n', from); return n < 0 ? text.length : n + 1; };
++  const tail = /^[ \t]*(#[^\r\n]*)?\r?\n?$/;
++  while (i < text.length) {
++    const start = i, end = after(i);
++    let p = start;
++    while (text[p] === ' ' || text[p] === '\t') p++;
++    try {
++      const c = text[p];
++      if (c === undefined || c === '\r' || c === '\n') { entries.push({ kind: 'blank', start, end }); i = end; }
++      else if (c === '#') { entries.push({ kind: 'comment', start, end, text: text.slice(p, end).trimEnd() }); i = end; }
++      else if (c === '[') {
++        const isArray = text[p + 1] === '[', close = isArray ? ']]' : ']';
++        const { path, next } = readKey(text, p + (isArray ? 2 : 1));
++        if (!text.startsWith(close, next) || !tail.test(text.slice(next + close.length, end))) throw new ConfigError('invalid table header');
++        table = path; array = isArray;
++        entries.push({ kind: 'header', start, end, path, array: isArray }); i = end;
++      } else {
++        const { path, next } = readKey(text, p);
++        if (text[next] !== '=') throw new ConfigError('expected "=" after key');
++        let valueStart = next + 1;
++        while (text[valueStart] === ' ' || text[valueStart] === '\t') valueStart++;
++        const valueEnd = skipValue(text, valueStart), lineEnd = after(valueEnd);
++        if (!tail.test(text.slice(valueEnd, lineEnd))) throw new ConfigError('unexpected text after value');
++        entries.push({ kind: 'key', start, end: lineEnd, path, table, array, valueStart, valueEnd }); i = lineEnd;
++      }
++    } catch (error) {
++      if (!(error instanceof ConfigError)) throw error;
++      throw new ConfigError(`line ${text.slice(0, start).split('\n').length}: ${error.message}`);
++    }
++  }
++  return entries;
++}
++function skipTrivia(t, i) {
++  for (;;) {
++    while (i < t.length && /\s/.test(t[i])) i++;
++    if (t[i] !== '#') return i;
++    while (i < t.length && t[i] !== '\n') i++;
++  }
++}
++function parseArray(t, i) {
++  if (t[i] !== '[') throw new ConfigError('is not an array');
++  const elements = [];
++  let lastComma = -1;
++  i++;
++  for (;;) {
++    i = skipTrivia(t, i);
++    if (t[i] === ']') return { elements, close: i, lastComma };
++    if ((t[i] !== '"' && t[i] !== "'") || t.startsWith(t[i].repeat(3), i)) throw new ConfigError('has items that are not single-line strings');
++    const end = skipString(t, i);
++    elements.push({ start: i, end, value: unquote(t.slice(i, end)) });
++    lastComma = -1;
++    i = skipTrivia(t, end);
++    if (t[i] === ',') lastComma = ++i;
++    else if (t[i] !== ']') throw new ConfigError('is malformed');
++  }
++}
++function decodeValue(raw) {
++  try {
++    if (raw[0] === '"' || raw[0] === "'") return unquote(raw);
++    if (raw[0] === '[') return parseArray(raw, 0).elements.map(e => e.value);
++  } catch (error) { if (!(error instanceof ConfigError)) throw error; return undefined; }
++  if (raw === 'true' || raw === 'false') return raw === 'true';
++  if (/^[+-]?\d[\d_]*$/.test(raw)) return Number(raw.replaceAll('_', ''));
++  return undefined;
++}
++
++/** Reads back what bootstrap owns from config.toml text. */
++export function readManaged(text) {
++  const entries = scan(text);
++  const out = { block: entries.some(e => e.kind === 'comment' && e.text === END), main: false, env: false, values: {}, envValues: {}, namespaces: undefined };
++  for (const e of entries) {
++    if (e.kind === 'header' && !e.array && same(e.path, MCP)) out.main = true;
++    if (e.kind === 'header' && !e.array && same(e.path, MCP_ENV)) out.env = true;
++    if (e.kind !== 'key' || e.array || e.path.length !== 1) continue;
++    const value = decodeValue(text.slice(e.valueStart, e.valueEnd));
++    if (same(e.table, MCP)) out.values[e.path[0]] = value;
++    else if (same(e.table, MCP_ENV)) out.envValues[e.path[0]] = value;
++    else if (same(e.table, CODE_MODE) && e.path[0] === DIRECT) out.namespaces = value;
++  }
++  return out;
++}
++
++function appendNamespace(t, key, eol) {
++  const arr = parseArray(t, key.valueStart);
++  if (arr.elements.some(e => e.value === NAMESPACE)) return [];
++  const item = JSON.stringify(NAMESPACE), last = arr.elements.at(-1);
++  const lineStart = at => t.lastIndexOf('\n', at - 1) + 1;
++  const indent = at => /^[ \t]*/.exec(t.slice(lineStart(at), at))[0];
++  if (!last) {
++    const own = lineStart(arr.close) > key.valueStart && !t.slice(lineStart(arr.close), arr.close).trim();
++    return [own ? { start: lineStart(arr.close), end: lineStart(arr.close), text: `${indent(arr.close)}  ${item},${eol}` } : { start: arr.close, end: arr.close, text: item }];
++  }
++  const tailAt = arr.lastComma === -1 ? last.end : arr.lastComma;
++  if (!t.slice(tailAt, arr.close).includes('\n')) return [{ start: last.end, end: last.end, text: `, ${item}` }];
++  const next = t.indexOf('\n', tailAt) + 1;
++  return [...(arr.lastComma === -1 ? [{ start: last.end, end: last.end, text: ',' }] : []), { start: next, end: next, text: `${indent(last.start)}${item},${eol}` }];
++}
++function sectionRange(entries, i) {
++  let last = entries[i];
++  for (let j = i + 1; j < entries.length && entries[j].kind !== 'header'; j++) if (entries[j].kind === 'key') last = entries[j];
++  return { start: entries[i].start, end: last.end };
++}
++
++/** Line-based edit: owns the two codex_background tables (inside a marked block) and the code_mode namespace entry; every other byte is preserved. */
++export function editConfigToml(text, { command, serverPath, timeoutSeconds, registryPath }) {
++  const lf = (text.match(/\n/g) ?? []).length, crlf = (text.match(/\r\n/g) ?? []).length;
++  const eol = !lf ? EOL : crlf >= lf - crlf ? '\r\n' : '\n';
++  const entries = scan(text);
++  const comments = entries.filter(e => e.kind === 'comment');
++  const begins = comments.filter(e => e.text.startsWith('# BEGIN codex-background')), ends = comments.filter(e => e.text === END);
++  if (begins.length > 1 || begins.length !== ends.length || (begins[0] && begins[0].start > ends[0].start)) throw new ConfigError('Unbalanced or duplicate "codex-background" BEGIN/END markers in config.toml; fix or remove them by hand, then re-run bootstrap.');
++  const block = begins[0] ? { start: begins[0].start, end: ends[0].end } : null;
++  const inBlock = e => block && e.start >= block.start && e.start < block.end;
++  const manual = (what, how) => new ConfigError(`${what} Edit config.toml by hand: ${how}, then re-run bootstrap.`);
++
++  for (const e of entries) {
++    if (inBlock(e)) continue;
++    if (e.kind === 'header' && e.array && (startsWith(MCP_ENV, e.path) || startsWith(CODE_MODE, e.path))) throw manual(`[[${e.path.join('.')}]] conflicts with what bootstrap manages.`, 'rename or remove that array of tables');
++    if (e.kind !== 'key' || startsWith(e.table, MCP) || startsWith(e.table, CODE_MODE)) continue;
++    const abs = [...e.table, ...e.path];
++    if (startsWith(abs, MCP) || startsWith(MCP, abs)) throw manual(`mcp_servers.codex_background is defined with dotted or inline syntax (${abs.join('.')}).`, 'convert it to [mcp_servers.codex_background] tables or remove it');
++    if (startsWith(abs, CODE_MODE) || startsWith(CODE_MODE, abs)) throw manual(`features.code_mode is defined with dotted, inline or boolean syntax (${abs.join('.')}).`, `make it a [features.code_mode] table whose ${DIRECT} array contains "${NAMESPACE}"`);
++  }
++  const owned = entries.map((e, i) => ({ e, i })).filter(({ e }) => e.kind === 'header' && !inBlock(e) && !e.array && (same(e.path, MCP) || same(e.path, MCP_ENV)));
++  if (new Set(owned.map(({ e }) => e.path.join('.'))).size !== owned.length || (block && owned.length)) throw new ConfigError('Duplicate [mcp_servers.codex_background] tables in config.toml (TOML forbids this). Remove the extra copies by hand, then re-run bootstrap.');
++  const dropped = entries.filter(e => e.kind === 'key' && !e.array && e.path.length >= 1 && OWNED[e.table.join('.')] && !(e.path.length === 1 && OWNED[e.table.join('.')].includes(e.path[0]))).map(e => `${e.table.at(-1) === 'env' ? 'env.' : ''}${e.path.join('.')}`);
++
++  const codeModes = entries.filter(e => e.kind === 'header' && !e.array && same(e.path, CODE_MODE));
++  if (codeModes.length > 1) throw new ConfigError('Duplicate [features.code_mode] tables in config.toml. Remove the extra copy by hand, then re-run bootstrap.');
++  if (codeModes.length && inBlock(codeModes[0])) {
++    // Older bootstrap blocks contained this shared table. Move it intact outside
++    // the replaceable block before updating the adapter's own tables.
++    const header = codeModes[0];
++    const next = entries.find(e => e.kind === 'header' && e.start > header.start);
++    const end = Math.min(next?.start ?? block.end, ends[0].start);
++    const separator = text.slice(end, block.end).endsWith('\n') ? '' : eol;
++    const migrated = text.slice(0, header.start) + text.slice(end, block.end) + separator + text.slice(header.start, end) + text.slice(block.end);
++    const result = editConfigToml(migrated, { command, serverPath, timeoutSeconds, registryPath });
++    return { ...result, changed: result.text !== text };
++  }
++  const edits = [];
++  const needTable = !codeModes.length;
++  if (codeModes.length) {
++    const header = codeModes[0];
++    const keys = entries.filter(e => e.kind === 'key' && !inBlock(e) && same(e.table, CODE_MODE) && e.path[0] === DIRECT);
++    if (keys.length > 1 || keys.some(e => e.path.length > 1)) throw manual(`${DIRECT} is defined more than once or with dotted keys.`, `list "${NAMESPACE}" in a single ${DIRECT} array under [features.code_mode]`);
++    if (!keys.length) {
++      const line = `${DIRECT} = [${quote(NAMESPACE)}]`;
++      edits.push(text.endsWith('\n') || header.end < text.length ? { start: header.end, end: header.end, text: line + eol } : { start: header.end, end: header.end, text: eol + line });
++    } else {
++      try { edits.push(...appendNamespace(text, keys[0], eol)); }
++      catch (error) { if (!(error instanceof ConfigError)) throw error; throw manual(`${DIRECT} ${error.message}.`, `add "${NAMESPACE}" to that array`); }
++    }
++  }
++
++  const lines = [BEGIN, `[${MCP.join('.')}]`, `command = ${quote(command)}`, `args = [${quote(serverPath)}]`, `tool_timeout_sec = ${timeoutSeconds}`, 'required = true', '', `[${MCP_ENV.join('.')}]`, `CODEX_BACKGROUND_REGISTRY = ${quote(registryPath)}`];
++  lines.push(END);
++  if (needTable) lines.push('', `[${CODE_MODE.join('.')}]`, `${DIRECT} = [${quote(NAMESPACE)}]`);
++  const blockText = lines.map(l => l + eol).join('');
++  if (block) edits.push({ ...block, text: blockText });
++  else if (owned.length) owned.forEach(({ i }, n) => edits.push({ ...sectionRange(entries, i), text: n ? '' : blockText }));
++  else edits.push({ start: text.length, end: text.length, text: (text && !text.endsWith('\n') ? eol : '') + (text.trim() ? eol : '') + blockText });
++
++  // Reverse equal-offset insertions so their text appears in the requested order.
++  edits.reverse().sort((a, b) => b.start - a.start || (b.end - b.start) - (a.end - a.start));
++  let result = text;
++  for (const edit of edits) result = result.slice(0, edit.start) + edit.text + result.slice(edit.end);
++  if (!result.endsWith('\n')) result += eol;
++  return { text: result, changed: result !== text, dropped };
++}
++
++// ---- Host, registry and plan ----
++function hostProblem(platform, exists, env) {
++  if (platform === 'linux') return !exists('/usr/bin/cc') ? 'Linux ownership requires the system C compiler at /usr/bin/cc' : !exists('/proc') ? 'Linux ownership requires procfs at /proc' : null;
++  if (platform === 'win32') {
++    const root = env.SystemRoot || env.WINDIR;
++    return !root ? 'Windows system directory is unavailable (SystemRoot is not set)' : !exists(join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')) ? 'Windows ownership requires inbox Windows PowerShell' : null;
++  }
++  return `Unsupported host (${platform}): codex-background needs Windows or Linux process ownership. Nothing was written.`;
++}
++function resolvePaths(opts) {
++  const env = opts.env ?? process.env, home = resolve(opts.homeDir ?? homedir());
++  const codexHome = resolve(opts.codexHome ?? (env.CODEX_HOME || join(home, '.codex')));
++  const base = join(codexHome, 'codex-background');
++  return {
++    env, home, codexHome, base, platform: opts.platform ?? process.platform, exists: opts.exists ?? existsSync,
++    skillsDir: resolve(opts.skillsDir ?? dirname(dirname(HERE))), nodePath: opts.nodePath ?? process.execPath, serverPath: opts.serverPath ?? join(HERE, 'server.mjs'),
++    configFile: join(codexHome, 'config.toml'), registryFile: join(base, 'registry.json'),
++  };
++}
++function isDirectory(path) { try { return statSync(path).isDirectory(); } catch { return false; } }
++
++export function scanRelays(skillsDir) {
++  if (!isDirectory(skillsDir)) throw Error(`Skills directory not found: ${skillsDir}`);
++  const relays = {}, skipped = [];
++  for (const name of readdirSync(skillsDir).sort()) {
++    const match = /^([a-z][a-z0-9-]*)-delegate$/.exec(name);
++    if (!match) continue;
++    let real;
++    try { real = realpathSync(join(skillsDir, name, 'scripts', 'relay.mjs')); if (!statSync(real).isFile()) continue; } catch { continue; }
++    if (basename(real) !== 'relay.mjs' || basename(dirname(real)) !== 'scripts' || basename(dirname(dirname(real))) !== name) { skipped.push(`${name} (resolves to ${real}, which the server would reject)`); continue; }
++    relays[match[1]] = fwd(real);
++  }
++  return { relays, skipped };
++}
++function dedupeRoots(roots) {
++  const items = [...new Set(roots.map(r => resolve(r)))].map(path => ({ path, real: realpathSync(path) }));
++  return items.filter(item => !items.some(other => other !== item && inside(item.real, other.real) && (!inside(other.real, item.real) || items.indexOf(other) < items.indexOf(item)))).map(item => fwd(item.path));
++}
++
++export function planBootstrap(opts = {}) {
++  const p = resolvePaths(opts);
++  const problem = hostProblem(p.platform, p.exists, p.env);
++  if (problem) throw Error(problem);
++  const { relays, skipped } = scanRelays(p.skillsDir);
++  if (!Object.keys(relays).length) throw Error(`No *-delegate skills with scripts/relay.mjs found in ${p.skillsDir}. Install at least one (for example: npx skills add amElnagdy/delegate-skills --skill codex-delegate) and re-run bootstrap.`);
++  if (opts.hostTimeout !== undefined && !(Number.isInteger(opts.hostTimeout) && opts.hostTimeout >= MIN_HOST_TIMEOUT && opts.hostTimeout <= MAX_TIMEOUT)) throw new UsageError(`--host-timeout must be an integer between ${MIN_HOST_TIMEOUT} and ${MAX_TIMEOUT}`);
++
++  const stateDirectory = fwd(join(p.base, 'state')), artifactRoot = fwd(p.base);
++  let existing = null, foreign = null;
++  const existingRaw = p.exists(p.registryFile) ? readFileSync(p.registryFile, 'utf8') : null;
++  if (existingRaw !== null) {
++    try { existing = JSON.parse(existingRaw); } catch { foreign = 'is not valid JSON'; }
++    if (existing && (typeof existing !== 'object' || existing.schema !== SCHEMA)) foreign = 'has an unknown schema';
++    else if (existing && !(typeof existing.stateDirectory === 'string' && pathKey(existing.stateDirectory) === pathKey(stateDirectory) && Array.isArray(existing.artifactRoots) && existing.artifactRoots.length === 1 && typeof existing.artifactRoots[0] === 'string' && pathKey(existing.artifactRoots[0]) === pathKey(artifactRoot))) foreign = 'was not produced by bootstrap (different state or artifact roots)';
++    if (foreign) existing = null;
++  }
++  const kept = existing && Array.isArray(existing.workspaceRoots) ? existing.workspaceRoots : [];
++  const keptTimeout = existing && Number.isInteger(existing.hostToolTimeoutSeconds) && existing.hostToolTimeoutSeconds >= MIN_HOST_TIMEOUT && existing.hostToolTimeoutSeconds <= MAX_TIMEOUT ? existing.hostToolTimeoutSeconds : undefined;
++  if (existing && opts.hostTimeout === undefined && keptTimeout === undefined) throw Error(`Configured host timeout is invalid; pass --host-timeout between ${MIN_HOST_TIMEOUT} and ${MAX_TIMEOUT} explicitly`);
++  const timeout = opts.hostTimeout ?? keptTimeout ?? DEFAULT_TIMEOUT;
++  let roots;
++  if (opts.workspaceRoots?.length) {
++    roots = opts.workspaceRoots.map(r => resolve(r));
++    for (const root of roots) if (!isDirectory(root)) throw Error(`Workspace root is not an existing directory: ${root}`);
++  } else if (existing) {
++    if (!kept.length || kept.some(r => typeof r !== 'string' || !isAbsolute(r) || !isDirectory(r))) throw Error('Configured workspace roots are unavailable or invalid; restore them or pass --workspace-root explicitly');
++    roots = kept;
++  }
++  else {
++    if (!isDirectory(p.home)) throw Error(`Home directory is not an existing directory: ${p.home}`);
++    roots = [p.home, ...(isDirectory(join(p.codexHome, 'worktrees')) ? [join(p.codexHome, 'worktrees')] : [])];
++  }
 +  const registry = { schema: SCHEMA, hostToolTimeoutSeconds: timeout, stateDirectory, workspaceRoots: dedupeRoots(roots), artifactRoots: [artifactRoot], relays, ...(existing?.codexCommand ? { codexCommand: existing.codexCommand } : {}) };
-   const serialized = `${JSON.stringify(registry, null, 2)}\n`;
-   const registryPlan = { file: p.registryFile, status: existingRaw === null ? 'create' : foreign ? 'replace' : existingRaw === serialized ? 'unchanged' : 'update', reason: foreign, registry, serialized, backup: foreign !== null };
- 
++  const serialized = `${JSON.stringify(registry, null, 2)}\n`;
++  const registryPlan = { file: p.registryFile, status: existingRaw === null ? 'create' : foreign ? 'replace' : existingRaw === serialized ? 'unchanged' : 'update', reason: foreign, registry, serialized, backup: foreign !== null };
++
++  const configExists = p.exists(p.configFile), configText = configExists ? readFileSync(p.configFile, 'utf8') : '';
++  let configPlan;
++  try {
++    const edit = editConfigToml(configText, { command: fwd(p.nodePath), serverPath: fwd(realpathSync(p.serverPath)), timeoutSeconds: timeout, registryPath: fwd(p.registryFile) });
++    configPlan = { file: p.configFile, status: !configExists ? 'create' : edit.changed ? 'update' : 'unchanged', text: edit.text, dropped: edit.dropped, backup: configExists && edit.changed };
++  } catch (error) {
++    if (!(error instanceof ConfigError)) throw error;
++    configPlan = { file: p.configFile, status: 'refused', error: error.message, dropped: [], backup: false };
++  }
++  const directories = ['state', 'briefs', 'runs'].map(name => join(p.base, name));
++  return { codexHome: p.codexHome, skillsDir: p.skillsDir, platform: p.platform, relays, skipped, registry: registryPlan, config: configPlan, directories: directories.filter(d => !isDirectory(d)), allDirectories: directories };
++}
++
++function atomicWrite(file, content, mode) {
++  mkdirSync(dirname(file), { recursive: true });
++  const temporary = `${file}.tmp-${process.pid}`;
++  writeFileSync(temporary, content, { mode });
++  try { renameSync(temporary, file); } catch (error) { rmSync(temporary, { force: true }); throw error; }
++}
++function backup(file, stamp) {
++  for (let n = 0; ; n++) {
++    const target = `${file}.bak-${stamp}${n ? `-${n}` : ''}`;
++    try { copyFileSync(file, target, constants.COPYFILE_EXCL); return target; } catch (error) { if (error.code !== 'EEXIST') throw error; }
++  }
++}
++
++export function applyBootstrap(plan, { now = new Date() } = {}) {
++  const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
++  const result = { registry: { status: plan.registry.status, backup: null }, config: { status: plan.config.status, backup: null }, createdDirectories: plan.directories };
++  for (const dir of plan.allDirectories) mkdirSync(dir, { recursive: true, mode: 0o700 });
++  if (plan.registry.status !== 'unchanged') {
++    if (plan.registry.backup) result.registry.backup = backup(plan.registry.file, stamp);
++    atomicWrite(plan.registry.file, plan.registry.serialized, 0o600);
++  }
++  if (plan.config.status === 'create' || plan.config.status === 'update') {
++    if (plan.config.backup) result.config.backup = backup(plan.config.file, stamp);
++    atomicWrite(plan.config.file, plan.config.text, plan.config.backup ? statSync(plan.config.file).mode & 0o777 : 0o600);
++  }
++  return result;
++}
++
++// ---- Validation ----
++function probeServer({ command, args, registryPath, timeoutMs = 20000 }) {
++  return new Promise(resolveProbe => {
++    let child, stderr = '', settled = false;
++    const replies = new Map();
++    const finish = value => {
++      if (settled) return;
++      settled = true; clearTimeout(limit);
++      resolveProbe({ stderr: stderr.trim(), ...value });
++      if (child && child.exitCode === null) { child.stdin.end(); setTimeout(() => child.kill(), 5000).unref(); }
++    };
++    const limit = setTimeout(() => finish({ error: `no MCP reply within ${timeoutMs / 1000}s` }), timeoutMs);
++    try { child = spawn(command, args, { env: { ...process.env, CODEX_BACKGROUND_REGISTRY: registryPath }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] }); }
++    catch (error) { finish({ error: error.message }); return; }
++    child.once('error', error => finish({ error: error.message }));
++    child.stderr.on('data', chunk => { stderr += chunk; });
++    child.stdin.on('error', () => {});
++    child.once('close', code => finish({ error: `server exited (${code}) before replying` }));
++    createInterface({ input: child.stdout }).on('line', line => {
++      let message; try { message = JSON.parse(line); } catch { return; }
++      replies.set(message.id, message);
++      if (replies.has(1) && replies.has(2)) finish({ initialize: replies.get(1).result, tools: replies.get(2).result?.tools, error: replies.get(1).error?.message ?? replies.get(2).error?.message });
++    });
++    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'codex-background-bootstrap', version: '0' } } })}\n`);
++    child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} })}\n`);
++  });
++}
++
++export async function checkBootstrap(opts = {}) {
++  const p = resolvePaths(opts), items = [];
++  const add = (name, ok, detail = '') => items.push({ name, ok: Boolean(ok), detail });
++  const problem = hostProblem(p.platform, p.exists, p.env);
++  add('host supported', !problem, problem ?? p.platform);
++  if (problem) return { ok: false, items };
++  let registry = null, managed = null;
++  try { registry = JSON.parse(readFileSync(p.registryFile, 'utf8')); add('registry parses', registry?.schema === SCHEMA, registry?.schema === SCHEMA ? p.registryFile : `unexpected schema in ${p.registryFile}`); }
++  catch (error) { add('registry parses', false, `${p.registryFile}: ${error.message}`); }
++  for (const [key, path] of Object.entries(registry?.relays ?? {})) add(`relay ${key} exists`, typeof path === 'string' && p.exists(path) && statSync(path).isFile(), String(path));
++  try { managed = readManaged(readFileSync(p.configFile, 'utf8')); } catch (error) { add('config.toml readable', false, `${p.configFile}: ${error.message}`); }
++  let command, args, registryPath;
++  if (managed) {
++    command = managed.values.command; args = managed.values.args; registryPath = managed.envValues.CODEX_BACKGROUND_REGISTRY;
++    const wrong = [];
++    if (!managed.main || !managed.env) wrong.push('managed tables missing');
++    if (typeof command !== 'string' || pathKey(command) !== pathKey(p.nodePath)) wrong.push('command is not this Node');
++    if (!Array.isArray(args) || args.length !== 1 || pathKey(args[0]) !== pathKey(realpathSync(p.serverPath))) wrong.push("args is not this skill's server.mjs");
++    if (managed.values.required !== true) wrong.push('required is not true');
++    if (registry && managed.values.tool_timeout_sec !== registry.hostToolTimeoutSeconds) wrong.push('tool_timeout_sec differs from the registry');
++    if (typeof registryPath !== 'string' || pathKey(registryPath) !== pathKey(p.registryFile)) wrong.push('CODEX_BACKGROUND_REGISTRY is not the generated registry');
++    add('config.toml: mcp_servers.codex_background', !wrong.length, wrong.join('; ') || p.configFile);
++    add(`config.toml: ${DIRECT} contains ${NAMESPACE}`, Array.isArray(managed.namespaces) && managed.namespaces.includes(NAMESPACE), '[features.code_mode]');
++  }
++  if (!managed || !registry || !p.exists(String(command))) add('server: initialize + tools/list', false, 'skipped: config or registry is incomplete');
++  else {
++    const probe = await probeServer({ command, args: Array.isArray(args) ? args : [], registryPath: typeof registryPath === 'string' ? registryPath : p.registryFile });
++    const names = (probe.tools ?? []).map(tool => tool.name);
++    add('server: initialize + tools/list', !probe.error && ['delegate_run', 'delegate_wait', 'delegate_abort'].every(n => names.includes(n)), probe.error ? `${probe.error}${probe.stderr ? ` (${probe.stderr})` : ''}` : names.join(', '));
++    const listed = probe.tools?.find(tool => tool.name === 'delegate_run')?.inputSchema?.properties?.implementer?.enum;
++    const expected = Object.keys(registry.relays ?? {}).sort();
++    add('server: implementer enum equals registered keys', Array.isArray(listed) && same([...listed].sort(), expected), Array.isArray(listed) ? listed.join(', ') : 'delegate_run not listed');
++  }
++  return { ok: items.every(item => item.ok), items };
++}
++
++// ---- CLI ----
++export function parseArgs(argv) {
++  const args = { workspaceRoots: [] };
++  const valued = { '--codex-home': 'codexHome', '--skills-dir': 'skillsDir', '--workspace-root': 'workspaceRoots', '--host-timeout': 'hostTimeout' };
++  const flags = { '--dry-run': 'dryRun', '--check': 'check', '--json': 'json', '--help': 'help', '-h': 'help' };
++  for (let i = 0; i < argv.length; i++) {
++    const [name, inline] = argv[i].startsWith('--') && argv[i].includes('=') ? [argv[i].slice(0, argv[i].indexOf('=')), argv[i].slice(argv[i].indexOf('=') + 1)] : [argv[i]];
++    if (Object.hasOwn(flags, name) && inline === undefined) args[flags[name]] = true;
++    else if (Object.hasOwn(valued, name)) {
++      const value = inline ?? argv[++i];
++      if (value === undefined || value === '' || (inline === undefined && value.startsWith('--'))) throw new UsageError(`${name} needs a value`);
++      if (name === '--workspace-root') args.workspaceRoots.push(value);
++      else if (name === '--host-timeout') { if (!/^\d+$/.test(value)) throw new UsageError('--host-timeout must be an integer number of seconds'); args.hostTimeout = Number(value); }
++      else args[valued[name]] = value;
++    } else throw new UsageError(`Unknown option: ${argv[i]}`);
++  }
++  return args;
++}
++
++const PAST = { create: 'created', update: 'updated', unchanged: 'unchanged', replace: 'replaced', refused: 'not changed' };
++const FUTURE = { create: 'would create', update: 'would update', unchanged: 'unchanged', replace: 'would replace', refused: 'would not change' };
++
++export async function run(argv = process.argv.slice(2), io = {}) {
++  const out = io.out ?? (line => process.stdout.write(`${line}\n`)), err = io.err ?? (line => process.stderr.write(`${line}\n`));
++  let args;
++  try { args = parseArgs(argv); } catch (error) { if (!(error instanceof UsageError)) throw error; err(`${error.message}\n${USAGE}`); return 2; }
++  if (args.help) { out(USAGE); return 0; }
++  const common = { codexHome: args.codexHome, skillsDir: args.skillsDir, platform: io.platform, homeDir: io.homeDir, env: io.env, exists: io.exists, nodePath: io.nodePath, serverPath: io.serverPath };
++  const lines = [], report = { ok: true };
++  const show = items => items.forEach(item => lines.push(`  ${item.ok ? 'ok  ' : 'FAIL'} ${item.name}${item.detail ? ` - ${item.detail}` : ''}`));
++  try {
++    if (args.check) {
++      const check = await checkBootstrap(common);
++      Object.assign(report, { ok: check.ok, mode: 'check', checks: check.items });
++      lines.push('codex-background check (nothing written)'); show(check.items);
++      lines.push(check.ok ? 'All checks passed.' : 'Check failed; run bootstrap again after fixing the items above.');
++    } else {
++      const plan = planBootstrap({ ...common, workspaceRoots: args.workspaceRoots, hostTimeout: args.hostTimeout });
++      const words = args.dryRun ? FUTURE : PAST;
++      const applied = args.dryRun ? null : applyBootstrap(plan);
++      const registryFile = plan.registry.file.replaceAll('\\', '/'), configFile = plan.config.file.replaceAll('\\', '/');
++      Object.assign(report, { mode: args.dryRun ? 'dry-run' : 'apply', codexHome: plan.codexHome, skillsDir: plan.skillsDir, relays: Object.keys(plan.relays), registry: { file: registryFile, status: plan.registry.status, backup: applied?.registry.backup ?? null }, config: { file: configFile, status: plan.config.status, backup: applied?.config.backup ?? null, dropped: plan.config.dropped, ...(plan.config.error ? { error: plan.config.error } : {}) }, directoriesCreated: plan.directories });
++      lines.push(`codex-background bootstrap${args.dryRun ? ' (dry run; nothing written)' : ''}`, `  Codex home: ${plan.codexHome}`, `  Skills dir: ${plan.skillsDir}`, `  Relays:     ${Object.keys(plan.relays).join(', ')}`);
++      for (const note of plan.skipped) lines.push(`  Skipped:    ${note}`);
++      lines.push(`  Registry:   ${words[plan.registry.status]} ${registryFile}${plan.registry.reason ? ` (existing file ${plan.registry.reason}; ${args.dryRun ? 'would be backed up' : 'backed up'}${applied?.registry.backup ? ` to ${applied.registry.backup}` : ''})` : ''}`);
++      lines.push(`  Workspaces: ${plan.registry.registry.workspaceRoots.join(', ')}`);
++      lines.push(`  Config:     ${words[plan.config.status]} ${configFile}${plan.config.backup ? ` (${args.dryRun ? 'would back up' : 'backup'}${applied?.config.backup ? `: ${applied.config.backup}` : ''})` : ''}`);
++      if (plan.directories.length) lines.push(`  Directories: ${args.dryRun ? 'would create' : 'created'} ${plan.directories.join(', ')}`);
++      if (plan.config.dropped.length) lines.push(`  Dropped non-owned keys from the codex_background tables (kept in the backup): ${plan.config.dropped.join(', ')}`);
++      const registryChanged = plan.registry.status !== 'unchanged', configChanged = ['create', 'update'].includes(plan.config.status);
++      if (plan.config.status === 'refused') {
++        report.ok = false; lines.push(`  config.toml was NOT modified: ${plan.config.error}`);
++      } else if (!args.dryRun) {
++        const check = await checkBootstrap(common);
++        report.checks = check.items; report.ok = check.ok;
++        lines.push('Validation:'); show(check.items);
++      }
++      report.restartRequired = !args.dryRun && report.ok && (registryChanged || configChanged);
++      lines.push(args.dryRun ? 'Dry run complete; nothing was written.'
++        : !report.ok ? 'Bootstrap did not finish cleanly; fix the items above and re-run.'
++        : configChanged ? 'Restart Codex (or reload MCP servers) to load codex-background.'
++        : registryChanged ? 'The registry changed: restart Codex (or reload the codex-background MCP server) so the server re-reads it.'
++        : plan.directories.length ? 'Configuration is current; created the missing working directories.' : 'Already configured.');
++    }
++  } catch (error) {
++    if (error instanceof UsageError) { err(`${error.message}\n${USAGE}`); return 2; }
++    report.ok = false; report.error = error.message;
++    if (args.json) out(JSON.stringify(report, null, 2)); else err(error.message);
++    return 1;
++  }
++  if (args.json) out(JSON.stringify(report, null, 2)); else for (const line of lines) out(line);
++  return report.ok ? 0 : 1;
++}
++
++function isMain() {
++  try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url)); } catch { return false; }
++}
++if (isMain()) process.exitCode = await run();
+diff --git a/codex-background/scripts/bootstrap.test.mjs b/codex-background/scripts/bootstrap.test.mjs
+new file mode 100644
+index 0000000..f344ed2
+--- /dev/null
++++ b/codex-background/scripts/bootstrap.test.mjs
+@@ -0,0 +1,328 @@
++import assert from 'node:assert/strict';
++import { after, test } from 'node:test';
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { applyBootstrap, checkBootstrap, editConfigToml, parseArgs, planBootstrap, readManaged, run } from './bootstrap.mjs';
++
++const roots = [];
++after(() => { for (const root of roots) rmSync(root, { recursive: true, force: true }); });
++const BEGIN = '# BEGIN codex-background';
++const edit = (text, extra = {}) => editConfigToml(text, { command: 'C:/node/node.exe', serverPath: 'C:/skills/codex-background/scripts/server.mjs', timeoutSeconds: 7200, registryPath: 'C:/codex/codex-background/registry.json', ...extra });
++const count = (text, needle) => text.split(needle).length - 1;
++
++function sandbox(keys = ['agy', 'codex']) {
++  const root = mkdtempSync(join(tmpdir(), 'cb-bootstrap-')); roots.push(root);
++  const s = { root, home: join(root, 'home'), codexHome: join(root, 'codex'), skills: join(root, 'skills'), ws: join(root, 'work') };
++  mkdirSync(s.home); mkdirSync(s.ws);
++  s.addRelay = key => { const dir = join(s.skills, `${key}-delegate`, 'scripts'); mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, 'relay.mjs'), '// stub relay\n'); };
++  keys.forEach(s.addRelay);
++  s.common = { codexHome: s.codexHome, skillsDir: s.skills, homeDir: s.home };
++  s.config = join(s.codexHome, 'config.toml'); s.registry = join(s.codexHome, 'codex-background', 'registry.json');
++  s.boot = (extra = {}) => { const plan = planBootstrap({ ...s.common, ...extra }); return { plan, applied: applyBootstrap(plan) }; };
++  s.plan = (extra = {}) => planBootstrap({ ...s.common, platform: 'linux', exists: path => path === '/usr/bin/cc' || path === '/proc' || existsSync(path), ...extra });
++  s.cli = async args => { const out = [], err = []; const code = await run(['--codex-home', s.codexHome, '--skills-dir', s.skills, ...args], { homeDir: s.home, out: l => out.push(l), err: l => err.push(l) }); return { code, out: out.join('\n'), err: err.join('\n') }; };
++  s.backups = () => existsSync(s.codexHome) ? readdirSync(s.codexHome).filter(f => f.includes('.bak-')) : [];
++  return s;
++}
++
++test('fresh install creates registry and config, and the server lists its tools', async () => {
++  const s = sandbox();
++  const { plan } = s.boot();
++  assert.deepEqual([plan.registry.status, plan.config.status], ['create', 'create']);
++  const registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++  assert.equal(registry.schema, 'codex-background.registry.v1');
++  assert.equal(registry.hostToolTimeoutSeconds, 7200);
++  assert.deepEqual(Object.keys(registry.relays), ['agy', 'codex']);
++  assert.deepEqual(registry.workspaceRoots, [s.home.replaceAll('\\', '/')]);
++  assert.equal(registry.artifactRoots[0], join(s.codexHome, 'codex-background').replaceAll('\\', '/'));
++  for (const dir of ['state', 'briefs', 'runs']) assert.ok(existsSync(join(s.codexHome, 'codex-background', dir)));
++  const managed = readManaged(readFileSync(s.config, 'utf8'));
++  assert.equal(managed.values.required, true); assert.equal(managed.values.tool_timeout_sec, 7200);
++  assert.deepEqual(managed.namespaces, ['mcp__codex_background']);
++  assert.deepEqual(s.backups(), []);
++  const check = await checkBootstrap(s.common);
++  assert.ok(check.ok, JSON.stringify(check.items));
++  assert.ok(check.items.some(item => item.name.includes('tools/list') && item.ok));
++  assert.ok(check.items.some(item => item.name.includes('implementer enum') && item.ok));
++});
++
++test('unrelated config bytes (CRLF, comments, other tables) are preserved and a backup is written', () => {
++  const s = sandbox();
++  const original = ['# my codex config', 'model = "gpt" # inline', '', '[features]', 'foo = true', '', '[mcp_servers.other]', 'command = "npx"', 'args = ["a", "b"]', '', '[profiles.fast]', 'model = "y"', ''].join('\r\n');
++  mkdirSync(s.codexHome); writeFileSync(s.config, original);
++  s.boot();
++  const result = readFileSync(s.config, 'utf8');
++  assert.ok(result.startsWith(original));
++  assert.ok(result.slice(original.length).startsWith(`\r\n${BEGIN}`));
++  assert.ok(!/(?<!\r)\n/.test(result), 'every added line uses CRLF');
++  assert.equal(count(result, '[features.code_mode]'), 1);
++  assert.equal(count(result, '[features]'), 1);
++  const backups = s.backups().filter(f => f.startsWith('config.toml.bak-'));
++  assert.equal(backups.length, 1);
++  assert.equal(readFileSync(join(s.codexHome, backups[0]), 'utf8'), original);
++});
++
++test('migrates the hand-written setup without duplicating tables or the namespace', () => {
++  const s = sandbox();
++  const original = ['# top', 'model = "x"', '', '[mcp_servers.codex_background]', 'command = "C:/Program Files/nodejs/node.exe"', 'args = ["C:/old/codex-background/scripts/server.mjs"]', 'tool_timeout_sec = 7200', 'required = true', 'startup_timeout_sec = 60', '', '[mcp_servers.codex_background.env]', 'CODEX_BACKGROUND_REGISTRY = "C:/old/registry.json"', '', '[features.code_mode]', 'direct_only_tool_namespaces = ["mcp__codex_background"]', '', '[projects.foo]', 'trust_level = "trusted"', ''].join('\n');
++  mkdirSync(s.codexHome); writeFileSync(s.config, original);
++  const { plan } = s.boot();
++  assert.deepEqual(plan.config.dropped, ['startup_timeout_sec']);
++  const result = readFileSync(s.config, 'utf8');
++  assert.equal(count(result, '[mcp_servers.codex_background]'), 1);
++  assert.equal(count(result, '[mcp_servers.codex_background.env]'), 1);
++  assert.equal(count(result, '[features.code_mode]'), 1);
++  assert.equal(count(result, 'mcp__codex_background'), 1);
++  assert.ok(result.startsWith(`# top\nmodel = "x"\n\n${BEGIN}`));
++  assert.ok(result.endsWith('[features.code_mode]\ndirect_only_tool_namespaces = ["mcp__codex_background"]\n\n[projects.foo]\ntrust_level = "trusted"\n'));
++  const managed = readManaged(result);
++  assert.equal(managed.values.args[0].endsWith('/codex-background/scripts/server.mjs'), true);
++  assert.notEqual(managed.values.args[0], 'C:/old/codex-background/scripts/server.mjs');
++  assert.equal(managed.envValues.CODEX_BACKGROUND_REGISTRY, join(s.codexHome, 'codex-background', 'registry.json').replaceAll('\\', '/'));
++  assert.equal(managed.values.startup_timeout_sec, undefined);
++  assert.equal(s.backups().length, 1);
++});
++
++test('existing [features.code_mode] gets the namespace appended in place', () => {
++  const cases = [
++    ['single line', '[features.code_mode]\nother = 1\ndirect_only_tool_namespaces = ["mcp__x"]\nmore = "y"\n', '[features.code_mode]\nother = 1\ndirect_only_tool_namespaces = ["mcp__x", "mcp__codex_background"]\nmore = "y"\n', ['mcp__x', 'mcp__codex_background']],
++    ['multi-line with trailing comma', '[features.code_mode]\ndirect_only_tool_namespaces = [\n  "mcp__x", # keep\n  \'mcp__y\',\n]\nother = 1\n', '[features.code_mode]\ndirect_only_tool_namespaces = [\n  "mcp__x", # keep\n  \'mcp__y\',\n  "mcp__codex_background",\n]\nother = 1\n', ['mcp__x', 'mcp__y', 'mcp__codex_background']],
++    ['multi-line without trailing comma', '[features.code_mode]\ndirect_only_tool_namespaces = [\n    "mcp__x", # keep\n    "mcp__y" # last\n]\n', '[features.code_mode]\ndirect_only_tool_namespaces = [\n    "mcp__x", # keep\n    "mcp__y", # last\n    "mcp__codex_background",\n]\n', ['mcp__x', 'mcp__y', 'mcp__codex_background']],
++    ['empty array', '[features.code_mode]\ndirect_only_tool_namespaces = []\n', '[features.code_mode]\ndirect_only_tool_namespaces = ["mcp__codex_background"]\n', ['mcp__codex_background']],
++    ['closing bracket shares the last line', '[features.code_mode]\ndirect_only_tool_namespaces = [\n  "mcp__x",\n  "mcp__y"]\n', '[features.code_mode]\ndirect_only_tool_namespaces = [\n  "mcp__x",\n  "mcp__y", "mcp__codex_background"]\n', ['mcp__x', 'mcp__y', 'mcp__codex_background']],
++    ['key absent', '[features.code_mode]\nother = 1\n', '[features.code_mode]\ndirect_only_tool_namespaces = ["mcp__codex_background"]\nother = 1\n', ['mcp__codex_background']],
++    ['namespace already present', '[features.code_mode]\ndirect_only_tool_namespaces = ["mcp__codex_background", "mcp__x"]\n', '[features.code_mode]\ndirect_only_tool_namespaces = ["mcp__codex_background", "mcp__x"]\n', ['mcp__codex_background', 'mcp__x']],
++  ];
++  for (const [name, before, after, namespaces] of cases) {
++    const result = edit(before).text;
++    assert.equal(result, `${after}\n${result.slice(after.length + 1)}`, name);
++    assert.ok(result.slice(after.length + 1).startsWith(BEGIN), name);
++    assert.equal(count(result, '[features.code_mode]'), 1, name);
++    assert.deepEqual(readManaged(result).namespaces, namespaces, name);
++  }
++});
++
++test('code_mode edits keep CRLF line endings', () => {
++  const result = edit('[features.code_mode]\r\ndirect_only_tool_namespaces = [\r\n  "mcp__x",\r\n]\r\n').text;
++  assert.ok(result.startsWith('[features.code_mode]\r\ndirect_only_tool_namespaces = [\r\n  "mcp__x",\r\n  "mcp__codex_background",\r\n]\r\n'));
++  assert.ok(!/(?<!\r)\n/.test(result));
++});
++
++test('strings in managed values are escaped and read back', () => {
++  const command = 'C:\\odd "dir"\\node\ttab.exe';
++  const result = edit('', { command, registryPath: 'C:/a b/registry.json' }).text;
++  assert.equal(readManaged(result).values.command, command);
++  assert.equal(readManaged(result).envValues.CODEX_BACKGROUND_REGISTRY, 'C:/a b/registry.json');
++});
++
++test('second run is byte-identical, reports unchanged and adds no backup', () => {
++  const s = sandbox();
++  mkdirSync(s.codexHome); writeFileSync(s.config, 'model = "x"\n');
++  s.boot();
++  const files = [readFileSync(s.config, 'utf8'), readFileSync(s.registry, 'utf8')], backups = s.backups();
++  assert.equal(backups.length, 1);
++  const { plan, applied } = s.boot();
++  assert.deepEqual([plan.registry.status, plan.config.status, applied.config.backup, applied.registry.backup], ['unchanged', 'unchanged', null, null]);
++  assert.deepEqual([readFileSync(s.config, 'utf8'), readFileSync(s.registry, 'utf8')], files);
++  assert.deepEqual(s.backups(), backups);
++});
++
++test('--dry-run and --check write nothing', async () => {
++  const s = sandbox();
++  const dry = await s.cli(['--dry-run', '--workspace-root', s.ws]);
++  assert.equal(dry.code, 0, dry.err); assert.match(dry.out, /would create/); assert.match(dry.out, /nothing was written/);
++  assert.ok(!existsSync(s.codexHome), 'dry run creates no codex home');
++  assert.equal((await s.cli(['--check'])).code, 1);
++  assert.ok(!existsSync(s.codexHome), 'check creates no codex home');
++
++  mkdirSync(s.codexHome); writeFileSync(s.config, '# keep\n');
++  const dryExisting = await s.cli(['--dry-run']);
++  assert.equal(dryExisting.code, 0, dryExisting.err);
++  assert.equal(readFileSync(s.config, 'utf8'), '# keep\n'); assert.deepEqual(readdirSync(s.codexHome), ['config.toml']);
++
++  s.boot();
++  const snapshot = [readFileSync(s.config, 'utf8'), readFileSync(s.registry, 'utf8'), readdirSync(s.codexHome).sort().join()];
++  const check = await s.cli(['--check', '--json']);
++  assert.equal(check.code, 0, check.out); assert.equal(JSON.parse(check.out).ok, true);
++  assert.deepEqual([readFileSync(s.config, 'utf8'), readFileSync(s.registry, 'utf8'), readdirSync(s.codexHome).sort().join()], snapshot);
++});
++
++test('--check fails when the config no longer matches', async () => {
++  const s = sandbox();
++  s.boot();
++  writeFileSync(s.config, readFileSync(s.config, 'utf8').replace('required = true', 'required = false'));
++  const result = await s.cli(['--check']);
++  assert.equal(result.code, 1); assert.match(result.out, /FAIL.*mcp_servers\.codex_background/);
++});
++
++test('conflicting or malformed code_mode/managed config is refused and left untouched', async () => {
++  const bad = {
++    'boolean code_mode': '[features]\ncode_mode = true\n',
++    'inline code_mode': '[features]\ncode_mode = { direct_only_tool_namespaces = [] }\n',
++    'dotted at root': 'features.code_mode.direct_only_tool_namespaces = ["x"]\n',
++    'array of tables': '[[features.code_mode]]\nx = 1\n',
++    'inline features': 'features = { code_mode = true }\n',
++    'non-string array items': '[features.code_mode]\ndirect_only_tool_namespaces = [1, 2]\n',
++    'unterminated array': '[features.code_mode]\ndirect_only_tool_namespaces = ["a",\n',
++    'unterminated string': 'model = """abc\n',
++    'duplicate managed tables': '[mcp_servers.codex_background]\ncommand = "a"\n[mcp_servers.codex_background]\ncommand = "b"\n',
++    'managed table beside the block': `${BEGIN} (managed by x)\n[mcp_servers.codex_background]\ncommand = "a"\n# END codex-background\n[mcp_servers.codex_background]\ncommand = "b"\n`,
++    'dotted managed key': 'mcp_servers.codex_background.command = "a"\n',
++    'unbalanced markers': `${BEGIN} (managed by x)\nmodel = "x"\n`,
++  };
++  for (const [name, original] of Object.entries(bad)) {
++    const s = sandbox();
++    mkdirSync(s.codexHome); writeFileSync(s.config, original);
++    assert.throws(() => edit(original), error => error.constructor.name === 'ConfigError', name);
++    const plan = planBootstrap(s.common);
++    assert.equal(plan.config.status, 'refused', name);
++    applyBootstrap(plan);
++    assert.equal(readFileSync(s.config, 'utf8'), original, name);
++    assert.deepEqual(s.backups(), [], name);
++    assert.ok(existsSync(s.registry), `${name}: registry may still be written`);
++  }
++  const s = sandbox();
++  mkdirSync(s.codexHome); writeFileSync(s.config, '[features]\ncode_mode = true\n');
++  const result = await s.cli([]);
++  assert.equal(result.code, 1); assert.match(result.out, /NOT modified/); assert.match(result.out, /direct_only_tool_namespaces/);
++});
++
++test('unsupported platform is refused before anything is written', async () => {
++  const s = sandbox();
++  assert.throws(() => planBootstrap({ ...s.common, platform: 'darwin' }), /Unsupported host \(darwin\)/);
++  assert.ok(!existsSync(s.codexHome));
++  const out = [], err = [];
++  const code = await run(['--codex-home', s.codexHome, '--skills-dir', s.skills], { platform: 'darwin', homeDir: s.home, out: l => out.push(l), err: l => err.push(l) });
++  assert.equal(code, 1); assert.match(err.join('\n'), /Unsupported host/);
++  assert.ok(!existsSync(s.codexHome));
++});
++
++test('zero relays is a clear error and writes nothing', async () => {
++  const s = sandbox([]);
++  mkdirSync(join(s.skills, 'delegate-setup', 'scripts'), { recursive: true }); mkdirSync(join(s.skills, 'empty-delegate'), { recursive: true });
++  assert.throws(() => planBootstrap(s.common), /No \*-delegate skills .*Install at least one/);
++  const result = await s.cli([]);
++  assert.equal(result.code, 1); assert.match(result.err, /Install at least one/);
++  assert.ok(!existsSync(s.codexHome));
++});
++
++test('re-run keeps customized roots and timeout, and refreshes relays', () => {
++  const s = sandbox();
++  const extra = join(s.root, 'extra'); mkdirSync(extra);
++  s.boot({ workspaceRoots: [s.ws, extra], hostTimeout: 3600 });
++  let registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++  assert.deepEqual(registry.workspaceRoots, [s.ws.replaceAll('\\', '/'), extra.replaceAll('\\', '/')]);
++  s.addRelay('kimi');
++  const { plan } = s.boot();
++  registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++  assert.equal(plan.registry.status, 'update');
++  assert.deepEqual(Object.keys(registry.relays), ['agy', 'codex', 'kimi']);
++  assert.deepEqual(registry.workspaceRoots, [s.ws.replaceAll('\\', '/'), extra.replaceAll('\\', '/')]);
++  assert.equal(registry.hostToolTimeoutSeconds, 3600);
++  assert.equal(readManaged(readFileSync(s.config, 'utf8')).values.tool_timeout_sec, 3600);
++  s.boot({ hostTimeout: 5000, workspaceRoots: [s.ws] });
++  registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++  assert.equal(registry.hostToolTimeoutSeconds, 5000); assert.deepEqual(registry.workspaceRoots, [s.ws.replaceAll('\\', '/')]);
++  assert.equal(readManaged(readFileSync(s.config, 'utf8')).values.tool_timeout_sec, 5000);
++});
++
++test('nested workspace roots collapse and defaults include the home directory', () => {
++  const s = sandbox();
++  const nested = join(s.ws, 'nested'); mkdirSync(nested);
++  assert.deepEqual(planBootstrap({ ...s.common, workspaceRoots: [nested, s.ws, s.ws] }).registry.registry.workspaceRoots, [s.ws.replaceAll('\\', '/')]);
++  mkdirSync(join(s.codexHome, 'worktrees'), { recursive: true });
++  assert.deepEqual(planBootstrap(s.common).registry.registry.workspaceRoots, [s.home.replaceAll('\\', '/'), join(s.codexHome, 'worktrees').replaceAll('\\', '/')]);
++  assert.throws(() => planBootstrap({ ...s.common, workspaceRoots: [join(s.root, 'missing')] }), /not an existing directory/);
++});
++
++test('an empty final code_mode table keeps the namespace outside the MCP environment', () => {
++  for (const ending of ['', '\n', '\r\n']) {
++    const result = edit('[features.code_mode]' + ending).text;
++    const managed = readManaged(result);
++    assert.deepEqual(managed.namespaces, ['mcp__codex_background']);
++    assert.equal(Object.hasOwn(managed.envValues, 'direct_only_tool_namespaces'), false);
++    assert.equal(edit(result).text, result);
++  }
++});
++
++test('unavailable configured workspace roots require an explicit replacement', () => {
++  for (const remaining of [false, true]) {
++    const s = sandbox();
++    const initial = s.plan({ workspaceRoots: [s.ws] });
++    applyBootstrap(initial);
++    const registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++    registry.workspaceRoots = [join(s.root, 'unmounted-project'), ...(remaining ? [s.ws] : [])];
++    writeFileSync(s.registry, JSON.stringify(registry));
++    const before = readFileSync(s.registry, 'utf8');
++    assert.throws(() => s.plan(), /workspace roots.*--workspace-root/i);
++    assert.equal(readFileSync(s.registry, 'utf8'), before);
++    assert.deepEqual(s.plan({ workspaceRoots: [s.ws] }).registry.registry.workspaceRoots, [s.ws.replaceAll('\\', '/')]);
++  }
++});
++
++test('host timeout minimum permits a positive relay budget', () => {
++  const s = sandbox();
++  assert.throws(() => s.plan({ hostTimeout: 31 }), /between 32/);
++  const initial = s.plan({ hostTimeout: 32, workspaceRoots: [s.ws] });
++  assert.equal(initial.registry.registry.hostToolTimeoutSeconds, 32);
++  applyBootstrap(initial);
++  const registry = JSON.parse(readFileSync(s.registry, 'utf8'));
++  registry.hostToolTimeoutSeconds = 31;
++  writeFileSync(s.registry, JSON.stringify(registry));
++  assert.throws(() => s.plan(), /host timeout.*--host-timeout/i);
++  assert.equal(s.plan({ hostTimeout: 32 }).registry.registry.hostToolTimeoutSeconds, 32);
++});
++
++test('an unparsable or foreign registry is backed up before replacement', () => {
++  for (const content of ['{ not json', JSON.stringify({ schema: 'other.v9' }), JSON.stringify({ schema: 'codex-background.registry.v1', stateDirectory: '/elsewhere/state', artifactRoots: ['/elsewhere'] })]) {
++    const s = sandbox();
++    mkdirSync(join(s.codexHome, 'codex-background'), { recursive: true }); writeFileSync(s.registry, content);
++    const { plan, applied } = s.boot();
++    assert.equal(plan.registry.status, 'replace');
++    assert.equal(readFileSync(applied.registry.backup, 'utf8'), content);
++    assert.equal(JSON.parse(readFileSync(s.registry, 'utf8')).schema, 'codex-background.registry.v1');
++  }
++});
++
++test('flags: unknown or malformed options are usage errors', async () => {
++  const s = sandbox();
++  for (const args of [['--nope'], ['--codex-home'], ['--host-timeout', 'abc'], ['--host-timeout', '10'], ['--dry-run=1']]) {
++    const result = await s.cli(args);
++    assert.equal(result.code, 2, args.join(' ')); assert.match(result.err, /Usage:/);
++  }
++  assert.deepEqual(parseArgs(['--workspace-root', 'a', '--workspace-root=b', '--host-timeout=60', '--json']), { workspaceRoots: ['a', 'b'], hostTimeout: 60, json: true });
++  assert.ok(!existsSync(s.codexHome));
++  assert.equal((await s.cli(['--help'])).code, 0);
++});
++
++test('bootstrap reruns preserve settings added to its shared code_mode table', () => {
++  for (const eol of ['\n', '\r\n']) {
++    const fresh = edit('').text.replace(/\r?\n/g, eol);
++    const end = '# END codex-background' + eol;
++    const legacy = fresh.replace(end, '') + end;
++    for (const initial of [fresh, legacy, legacy.trimEnd()]) {
++      const customized = initial.replace('["mcp__codex_background"]', '["mcp__codex_background", "mcp__other"]' + eol + '# retain shared settings' + eol + 'enabled = true');
++      const result = edit(customized).text;
++      assert.deepEqual(readManaged(result).namespaces, ['mcp__codex_background', 'mcp__other']);
++      assert.ok(result.includes('# retain shared settings' + eol + 'enabled = true'));
++      assert.ok(result.indexOf('[features.code_mode]') > result.indexOf('# END codex-background'));
++      assert.equal(count(result, '[features.code_mode]'), 1);
++      assert.equal(edit(result).text, result);
++    }
++  }
++});
++
++test('--check leaves missing state directories absent', { skip: !['linux', 'win32'].includes(process.platform), timeout: 15000 }, async () => {
++  const s = sandbox();
++  s.boot();
++  const state = join(s.codexHome, 'codex-background', 'state');
++  rmSync(state, { recursive: true, force: true });
++  const snapshot = () => [readFileSync(s.config, 'utf8'), readFileSync(s.registry, 'utf8'), readdirSync(s.codexHome, { recursive: true }).sort()];
++  const before = snapshot();
++  const checked = await s.cli(['--check', '--json']);
++  assert.equal(checked.code, 0, checked.out);
++  assert.equal(JSON.parse(checked.out).ok, true);
++  assert.deepEqual(snapshot(), before);
++  assert.equal(existsSync(state), false);
++});
 diff --git a/codex-background/scripts/delegate.mjs b/codex-background/scripts/delegate.mjs
 new file mode 100644
 index 0000000..9e54282
@@ -311,10 +1417,10 @@ index 0000000..9e54282
 +main().then(code => { process.exitCode = code; }, error => { console.error(error.message); process.exitCode = 2; });
 diff --git a/codex-background/scripts/delegation.test.mjs b/codex-background/scripts/delegation.test.mjs
 new file mode 100644
-index 0000000..1a1a720
+index 0000000..db26021
 --- /dev/null
 +++ b/codex-background/scripts/delegation.test.mjs
-@@ -0,0 +1,209 @@
+@@ -0,0 +1,212 @@
 +import assert from 'node:assert/strict';
 +import { test } from 'node:test';
 +import { spawn, spawnSync } from 'node:child_process';
@@ -397,6 +1503,7 @@ index 0000000..1a1a720
 +  assert.equal(isReadOnly('codex', ['--sandbox', 'read-only']), true);
 +  assert.equal(isReadOnly('codex', ['--read-only', '--sandbox', 'workspace-write']), false);
 +  assert.equal(isReadOnly('kimi', []), false);
++  assert.equal(isReadOnly('agy', ['--read-only']), false);
 +});
 +test('summary separates worker failures from success and classifies them', () => {
 +  const base = { implementer: 'codex', exitCode: 1, adapterStatus: 'failed', errors: [], startedAt: '2026-01-01T00:00:00Z', finishedAt: '2026-01-01T00:00:02Z', stderrPath: 'missing' };
@@ -409,6 +1516,7 @@ index 0000000..1a1a720
 +  assert.equal(kind({ status: 'completed', finalMessage: 'Fixed the 429 quota handler' }, { adapterStatus: 'completed', exitCode: 0 }), undefined);
 +  const ok = summarize({ ...base, adapterStatus: 'completed', exitCode: 0, dirtyBefore: [' M old.js'], resultText: JSON.stringify({ status: 'completed', touchedFiles: [' M old.js', '?? new.js'] }) });
 +  assert.deepEqual([ok.changedFiles, ok.dirtyBeforeRun, ok.actualModel, ok.durationMs, ok.reviewRequired], [['?? new.js'], [' M old.js'], null, 2000, true]);
++  assert.equal(summarize({ ...base, resultText: JSON.stringify({ status: 'completed', readOnlyViolation: true }) }).readOnlyViolation, true);
 +});
 +test('Codex home comes from the bootstrap layout when the host strips CODEX_HOME', () => {
 +  const s = setup(), saved = process.env.CODEX_HOME; delete process.env.CODEX_HOME;
@@ -449,7 +1557,7 @@ index 0000000..1a1a720
 +  }
 +}));
 +test('no wake when the caller already has the result, opted out, or is not a Codex thread', supported, () => using({}, async (s, c) => {
-+  const submit = async (extra = {}, thread) => (await c.tool('delegate_submit', { implementer: 'agy', workspace: s.work, task: task({ hold: join(s.root, 'go') }), readOnly: true, ...extra }, thread)).value;
++  const submit = async (extra = {}, thread) => (await c.tool('delegate_submit', { implementer: 'codex', workspace: s.work, task: task({ hold: join(s.root, 'go') }), readOnly: true, ...extra }, thread)).value;
 +  const aborted = await submit(), waited = await submit(), quiet = await submit({ notify: 'none' }), foreign = await submit({}, 'not a thread');
 +  assert.equal(quiet.onCompletion, 'collect_with_delegate_result'); assert.equal(foreign.onCompletion, 'collect_with_delegate_result');
 +  assert.equal((await c.tool('delegate_abort', { runId: aborted.runId })).value.summary.failure.kind, 'cancelled');
@@ -475,7 +1583,8 @@ index 0000000..1a1a720
 +    const first = await run(c); assert.equal(first.isError, false);
 +    for (const client of [c, other]) for (const workspace of [s.work, join(s.work, 'nested')]) { const refused = await run(client, { workspace }); assert.equal(refused.isError, true); assert.match(refused.value, /already writing/); }
 +    assert.match((await run(other, { runId: 'later' })).value, /already writing/);
-+    assert.equal((await run(other, { readOnly: true })).isError, false);
++    assert.match((await run(other, { readOnly: true })).value, /already writing/, 'agy read-only can still write');
++    assert.equal((await run(other, { implementer: 'codex', readOnly: true })).isError, false);
 +    assert.equal((await run(other, { allowSharedWrites: true })).isError, false);
 +    writeFileSync(hold, ''); await until(() => delivery(s, first.value.runId).eventEmittedAt);
 +    assert.equal((await run(other, { runId: 'later' })).isError, false, 'the claim is released, and a refused runId stays usable');
@@ -524,71 +1633,178 @@ index 0000000..1a1a720
 +    assert.ok(run('--workers').json().opencode.includes('provider')); assert.deepEqual(run('--uncollected').json(), { uncollected: [] });
 +  } finally { rmSync(s.root, { recursive: true, force: true, maxRetries: 5 }); }
 +});
+diff --git a/codex-background/scripts/linux-owner.c b/codex-background/scripts/linux-owner.c
+new file mode 100644
+index 0000000..c0c1697
+--- /dev/null
++++ b/codex-background/scripts/linux-owner.c
+@@ -0,0 +1,77 @@
++// Linux subreaper: own reparented descendants even when relays create new sessions.
++#define _POSIX_C_SOURCE 200809L
++#include <errno.h>
++#include <limits.h>
++#include <signal.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <sys/prctl.h>
++#include <sys/types.h>
++#include <sys/wait.h>
++#include <time.h>
++#include <unistd.h>
++static volatile sig_atomic_t stopping = 0;
++static void stop(int signal_number) { (void)signal_number; stopping = 1; }
++static long milliseconds(void) { struct timespec now; clock_gettime(CLOCK_MONOTONIC, &now); return now.tv_sec * 1000L + now.tv_nsec / 1000000L; }
++static const char *signal_name(int number) {
++  switch (number) { case SIGTERM: return "SIGTERM"; case SIGKILL: return "SIGKILL"; case SIGINT: return "SIGINT"; case SIGQUIT: return "SIGQUIT"; case SIGHUP: return "SIGHUP"; case SIGPIPE: return "SIGPIPE"; case SIGSEGV: return "SIGSEGV"; case SIGABRT: return "SIGABRT"; default: return "UNKNOWN"; }
++}
++static int record_exit(const char *directory, int status) {
++  char path[PATH_MAX], temporary[PATH_MAX];
++  if (snprintf(path, sizeof path, "%s/relay-exit.json", directory) >= (int)sizeof path || snprintf(temporary, sizeof temporary, "%s.tmp", path) >= (int)sizeof temporary) return -1;
++  FILE *file = fopen(temporary, "w"); if (!file) return -1;
++  if (WIFEXITED(status)) fprintf(file, "{\"exitCode\":%d,\"signal\":null}", WEXITSTATUS(status));
++  else fprintf(file, "{\"exitCode\":null,\"signal\":\"%s\",\"signalNumber\":%d}", signal_name(WTERMSIG(status)), WTERMSIG(status));
++  if (fclose(file) != 0) return -1;
++  return rename(temporary, path);
++}
++static int signal_owned_children(int signal_number) {
++  char path[128]; snprintf(path, sizeof path, "/proc/self/task/%ld/children", (long)getpid());
++  FILE *file = fopen(path, "r"); if (!file) return -1;
++  long pid;
++  // These are our direct children and are not reaped during this snapshot/kill loop.
++  // Their IDs cannot be reused for unrelated processes until we subsequently waitpid.
++  while (fscanf(file, "%ld", &pid) == 1) if (kill((pid_t)pid, signal_number) != 0 && errno != ESRCH) { fclose(file); return -1; }
++  return fclose(file);
++}
++static int record_ownership(const char *directory, const char *name) {
++  char path[PATH_MAX], temporary[PATH_MAX];
++  if (snprintf(path, sizeof path, "%s/%s.json", directory, name) >= (int)sizeof path || snprintf(temporary, sizeof temporary, "%s.tmp", path) >= (int)sizeof temporary) return -1;
++  FILE *file = fopen(temporary, "w"); if (!file) return -1;
++  if (fputs("{}", file) == EOF) { fclose(file); return -1; }
++  if (fclose(file) != 0) return -1;
++  return rename(temporary, path);
++}
++int main(int argc, char **argv) {
++  if (argc < 5) return 2;
++  if (prctl(PR_SET_CHILD_SUBREAPER, 1) != 0) { perror("subreaper initialization"); return 1; }
++  struct sigaction action = {0}; action.sa_handler = stop; sigemptyset(&action.sa_mask);
++  if (sigaction(SIGTERM, &action, NULL) != 0 || sigaction(SIGINT, &action, NULL) != 0) { perror("signal initialization"); return 1; }
++  if (signal_owned_children(0) != 0) { perror("procfs ownership initialization"); return 1; }
++  // Parent death must stop owned descendants even when the Node anchor cannot run cleanup.
++  if (prctl(PR_SET_PDEATHSIG, SIGTERM) != 0) { perror("parent death initialization"); return 1; }
++  if (getppid() != (pid_t)strtol(argv[2], NULL, 10)) return 1;
++  if (record_ownership(argv[1], "owner-ready") != 0) { perror("ownership ready record"); return 1; }
++  if (stopping || getppid() != (pid_t)strtol(argv[2], NULL, 10)) { record_ownership(argv[1], "owner-closed"); return 1; }
++  pid_t root = fork(); if (root < 0) { perror("fork"); record_ownership(argv[1], "owner-closed"); return 1; }
++  if (root == 0) { signal(SIGTERM, SIG_DFL); signal(SIGINT, SIG_DFL); execv(argv[3], &argv[3]); perror("relay exec"); _exit(127); }
++  long stop_at = 0; int root_seen = 0, failed = 0;
++  for (;;) {
++    if (stopping) {
++      if (!stop_at) {
++        stop_at = milliseconds();
++        if (signal_owned_children(SIGTERM) != 0) { perror("owned children"); failed = 1; }
++      } else if (milliseconds() - stop_at >= 1000 && signal_owned_children(SIGKILL) != 0) { perror("owned children"); failed = 1; }
++    }
++    int status; pid_t child;
++    while ((child = waitpid(-1, &status, WNOHANG)) > 0) {
++      if (child == root) { root_seen = 1; if (record_exit(argv[1], status) != 0) { perror("relay exit record"); failed = 1; stopping = 1; } }
++    }
++    if (child < 0 && errno == ECHILD) {
++      if (record_ownership(argv[1], "owner-closed") != 0) { perror("ownership close record"); return 1; }
++      return root_seen && !failed ? 0 : 1;
++    }
++    if (child < 0 && errno != EINTR) { perror("waitpid"); stopping = 1; failed = 1; }
++    struct timespec pause = {0, 10000000}; nanosleep(&pause, NULL);
++  }
++}
 diff --git a/codex-background/scripts/server.mjs b/codex-background/scripts/server.mjs
-index 4a1b325..5564a7b 100644
---- a/codex-background/scripts/server.mjs
+new file mode 100644
+index 0000000..5564a7b
+--- /dev/null
 +++ b/codex-background/scripts/server.mjs
-@@ -1,18 +1,23 @@
- #!/usr/bin/env node
--/** Codex host integration only. Registered relays retain all implementer behavior. */
--import { spawn } from 'node:child_process';
--import { createHash } from 'node:crypto';
--import { createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, writeFileSync } from 'node:fs';
+@@ -0,0 +1,423 @@
++#!/usr/bin/env node
 +/** Background delegation host. Registered relays retain all implementer behavior. */
 +import { spawn, spawnSync } from 'node:child_process';
 +import { createHash, randomBytes } from 'node:crypto';
 +import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
- import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
- import { createInterface } from 'node:readline';
- import { finished } from 'node:stream/promises';
- import { fileURLToPath } from 'node:url';
++import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
++import { createInterface } from 'node:readline';
++import { finished } from 'node:stream/promises';
++import { fileURLToPath } from 'node:url';
 +import { summarize } from './summary.mjs';
 +import { wakeCodex } from './wake.mjs';
 +import { isReadOnly, OPTION_KEYS, workerArgs } from './workers.mjs';
- 
- const ID = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' };
- const COMMON_FLAGS = ['--brief', '--cd', '--out-dir', '--timeout'];
- const GRACE_MS = 15000;
- const DELIVERY_MARGIN_MS = 30000;
- const MAX_TIMER_MS = 2147483647;
++
++const ID = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,80}$' };
++const COMMON_FLAGS = ['--brief', '--cd', '--out-dir', '--timeout'];
++const GRACE_MS = 15000;
++const DELIVERY_MARGIN_MS = 30000;
++const MAX_TIMER_MS = 2147483647;
 +const DEFAULT_TIMEOUT_S = 3600;
 +const THREAD = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
- 
- function onlyKeys(value, keys) {
-   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error('Unexpected object fields');
-@@ -34,13 +39,14 @@ function directories(values) {
-   if (!Array.isArray(values) || !values.length) throw Error('Configure nonempty root arrays');
-   return values.map(value => { const path = realpathSync(absolute(value)); if (!statSync(path).isDirectory()) throw Error('Configured root is not a directory'); return path; });
- }
--function readRegistry(file) {
++
++function onlyKeys(value, keys) {
++  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw Error('Unexpected object fields');
++}
++function absolute(value) {
++  if (typeof value !== 'string' || value.includes('\0') || !isAbsolute(value)) throw Error('Paths must be absolute');
++  return resolve(value);
++}
++function futurePath(value) {
++  let parent = absolute(value);
++  const parts = [];
++  while (!existsSync(parent)) { parts.unshift(basename(parent)); parent = dirname(parent); }
++  return join(realpathSync(parent), ...parts);
++}
++function within(path, roots) {
++  return roots.some(root => { const r = relative(root, path); return r === '' || (r !== '..' && !r.startsWith(`..${sep}`) && !isAbsolute(r)); });
++}
++function directories(values) {
++  if (!Array.isArray(values) || !values.length) throw Error('Configure nonempty root arrays');
++  return values.map(value => { const path = realpathSync(absolute(value)); if (!statSync(path).isDirectory()) throw Error('Configured root is not a directory'); return path; });
++}
 +function readRegistry(file, settings) {
-   if (!['win32', 'linux'].includes(process.platform)) throw Error('Safe ownership requires Windows or Linux; other hosts are unsupported');
-   if (process.platform === 'linux' && !existsSync('/usr/bin/cc')) throw Error('Linux ownership requires the system C compiler at /usr/bin/cc');
--  if (!file) throw Error('Missing CODEX_BACKGROUND_REGISTRY: configure the codex-background MCP server registry first');
--  const source = readFileSync(absolute(file), 'utf8');
--  const registry = JSON.parse(source);
--  onlyKeys(registry, ['schema', 'hostToolTimeoutSeconds', 'stateDirectory', 'workspaceRoots', 'artifactRoots', 'relays']);
++  if (!['win32', 'linux'].includes(process.platform)) throw Error('Safe ownership requires Windows or Linux; other hosts are unsupported');
++  if (process.platform === 'linux' && !existsSync('/usr/bin/cc')) throw Error('Linux ownership requires the system C compiler at /usr/bin/cc');
 +  if (!file && !settings) throw Error('Missing CODEX_BACKGROUND_REGISTRY: configure the codex-background MCP server registry first');
 +  const registry = settings ?? JSON.parse(readFileSync(absolute(file), 'utf8'));
 +  onlyKeys(registry, ['schema', 'hostToolTimeoutSeconds', 'stateDirectory', 'workspaceRoots', 'artifactRoots', 'relays', 'codexCommand']);
 +  const { codexCommand } = registry;
 +  if (codexCommand !== undefined && (!Array.isArray(codexCommand) || !codexCommand.length || codexCommand.some(part => typeof part !== 'string' || !part) || !isAbsolute(codexCommand[0]))) throw Error('codexCommand must be an array starting with an absolute executable path');
-   if (registry.schema !== 'codex-background.registry.v1') throw Error('Unsupported registry schema');
-   const budgetMs = registry.hostToolTimeoutSeconds * 1000;
-   if (!Number.isInteger(registry.hostToolTimeoutSeconds) || budgetMs <= DELIVERY_MARGIN_MS + 1000 || budgetMs > MAX_TIMER_MS) throw Error('Invalid host tool timeout');
-@@ -56,7 +62,7 @@ function readRegistry(file) {
-     if (!statSync(path).isFile() || basename(path) !== 'relay.mjs' || basename(dirname(path)) !== 'scripts' || basename(dirname(dirname(path))) !== `${key}-delegate`) throw Error(`Invalid registered relay for ${key}`);
-     relays.set(key, path);
-   }
--  return { budgetMs, workspaceRoots, artifactRoots, stateDirectory, relays };
++  if (registry.schema !== 'codex-background.registry.v1') throw Error('Unsupported registry schema');
++  const budgetMs = registry.hostToolTimeoutSeconds * 1000;
++  if (!Number.isInteger(registry.hostToolTimeoutSeconds) || budgetMs <= DELIVERY_MARGIN_MS + 1000 || budgetMs > MAX_TIMER_MS) throw Error('Invalid host tool timeout');
++  const workspaceRoots = directories(registry.workspaceRoots);
++  const artifactRoots = directories(registry.artifactRoots);
++  const stateDirectory = futurePath(registry.stateDirectory);
++  if (!within(stateDirectory, artifactRoots)) throw Error('State directory is outside artifact roots');
++  if (!registry.relays || typeof registry.relays !== 'object' || Array.isArray(registry.relays) || !Object.keys(registry.relays).length) throw Error('Configure an explicit relay registry');
++  const relays = new Map();
++  for (const [key, value] of Object.entries(registry.relays)) {
++    if (!/^[a-z][a-z0-9-]*$/.test(key)) throw Error('Invalid implementer key');
++    const path = realpathSync(absolute(value));
++    if (!statSync(path).isFile() || basename(path) !== 'relay.mjs' || basename(dirname(path)) !== 'scripts' || basename(dirname(dirname(path))) !== `${key}-delegate`) throw Error(`Invalid registered relay for ${key}`);
++    relays.set(key, path);
++  }
 +  return { budgetMs, workspaceRoots, artifactRoots, stateDirectory, relays, codexCommand };
- }
- function validId(value) {
-   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) throw Error('Invalid runId');
-@@ -75,23 +81,41 @@ function opaqueResult(path) {
- function toolResult(outcome) {
-   return { content: [{ type: 'text', text: JSON.stringify(outcome) }], isError: outcome.adapterStatus !== 'completed' };
- }
++}
++function validId(value) {
++  if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(value)) throw Error('Invalid runId');
++}
++function persist(path, value) {
++  const temporary = `${path}.tmp`;
++  writeFileSync(temporary, JSON.stringify(value, null, 2), { mode: 0o600 });
++  renameSync(temporary, path);
++}
++function opaqueResult(path) {
++  const bytes = readFileSync(path);
++  const text = bytes.toString('utf8');
++  const utf8 = Buffer.from(text).equals(bytes);
++  return { resultPath: path, resultEncoding: utf8 ? 'utf8' : 'base64', resultText: utf8 ? text : bytes.toString('base64') };
++}
++function toolResult(outcome) {
++  return { content: [{ type: 'text', text: JSON.stringify(outcome) }], isError: outcome.adapterStatus !== 'completed' };
++}
 +function receipt(runId, adapterStatus, extra = {}) {
 +  return { content: [{ type: 'text', text: JSON.stringify({ runId, adapterStatus, ...extra }) }], isError: false };
 +}
@@ -601,27 +1817,20 @@ index 4a1b325..5564a7b 100644
 +  const status = spawnSync('git', ['--no-optional-locks', 'status', '--porcelain'], { cwd: workspace, encoding: 'utf8', windowsHide: true, timeout: 5000 });
 +  return status.status === 0 ? status.stdout.split(/\r?\n/).filter(Boolean) : null;
 +}
- 
--export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, input = process.stdin, output = process.stdout } = {}) {
--  const registry = readRegistry(registryFile);
++
 +export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGISTRY, registry: settings, input = process.stdin, output = process.stdout } = {}) {
 +  const registry = readRegistry(registryFile, settings);
-   const jobs = new Map();
-   const active = new Set();
-   const cancelled = new Set();
-   const artifactRoot = registry.artifactRoots[0].replaceAll('\\', '/');
++  const jobs = new Map();
++  const active = new Set();
++  const cancelled = new Set();
++  const artifactRoot = registry.artifactRoots[0].replaceAll('\\', '/');
 +  const maxTimeout = Math.floor((registry.budgetMs - DELIVERY_MARGIN_MS - 1) / 1000);
-   const idSchema = { type: 'object', properties: { runId: ID }, required: ['runId'], additionalProperties: false };
-   const runSchema = {
-     type: 'object', additionalProperties: false,
--    required: ['runId', 'implementer', 'brief', 'workspace', 'outputDirectory', 'relayTimeoutSeconds'],
++  const idSchema = { type: 'object', properties: { runId: ID }, required: ['runId'], additionalProperties: false };
++  const runSchema = {
++    type: 'object', additionalProperties: false,
 +    required: ['implementer', 'workspace'],
-     properties: {
-       runId: ID, implementer: { type: 'string', enum: [...registry.relays.keys()] },
--      brief: { type: 'string', description: `Absolute existing brief file in approved roots, e.g. ${artifactRoot}/briefs/<runId>.txt (create the briefs directory if missing).` },
--      workspace: { type: 'string', description: 'Absolute approved workspace directory.' },
--      outputDirectory: { type: 'string', description: `Absolute fresh relay artifact directory, e.g. ${artifactRoot}/runs/<runId>.` },
--      relayTimeoutSeconds: { type: 'integer', minimum: 1, maximum: Math.floor((registry.budgetMs - DELIVERY_MARGIN_MS - 1) / 1000) },
++    properties: {
++      runId: ID, implementer: { type: 'string', enum: [...registry.relays.keys()] },
 +      task: { type: 'string', description: 'The self-contained brief as text. Pass exactly one of task or brief.' },
 +      brief: { type: 'string', description: `Absolute existing brief file in approved roots, e.g. ${artifactRoot}/briefs/<runId>.txt.` },
 +      workspace: { type: 'string', description: 'Absolute existing directory the worker runs in, as is. No worktree or branch is created.' },
@@ -631,25 +1840,26 @@ index 4a1b325..5564a7b 100644
 +      readOnly: { type: 'boolean', description: 'Use the worker\'s own read-only mode. Refused for workers without one.' },
 +      session: { type: 'string', description: 'Continue this worker session (summary.sessionId of an earlier run).' }, resumeLast: { type: 'boolean' },
 +      allowSharedWrites: { type: 'boolean', description: 'Allow a second writer in an overlapping workspace. Only when their files are disjoint.' },
-       relayArgs: { type: 'array', items: { type: 'string' }, default: [] },
-     },
-   };
-@@ -100,23 +124,63 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
-     { name: 'delegate_wait', description: 'Reattach after an interrupted wait; never redispatch. Wait for a live owned job, recover a persisted terminal outcome, or report recovery_required for unresolved state.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
-     { name: 'delegate_abort', description: 'Explicitly terminate only a live job owned by this server. Cancelling a wait alone does not abort delegation. Never kill an old PID after restart.', inputSchema: idSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
-   ];
++      relayArgs: { type: 'array', items: { type: 'string' }, default: [] },
++    },
++  };
++  const tools = [
++    { name: 'delegate_run', description: 'Codex only: invoke a registered existing delegate relay. This request stays pending until relay closure. Do not poll or read progress logs; review the opaque result and rerun gates before landing.', inputSchema: runSchema, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } },
++    { name: 'delegate_wait', description: 'Reattach after an interrupted wait; never redispatch. Wait for a live owned job, recover a persisted terminal outcome, or report recovery_required for unresolved state.', inputSchema: idSchema, annotations: { readOnlyHint: true, openWorldHint: false } },
++    { name: 'delegate_abort', description: 'Explicitly terminate only a live job owned by this server. Cancelling a wait alone does not abort delegation. Never kill an old PID after restart.', inputSchema: idSchema, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false } },
++  ];
 +  tools.push(
 +    { name: 'delegate_submit', description: 'Start any registered worker and return its runId immediately. In Codex, completion starts a turn in this same thread, so end the turn or do independent work; never poll. Omit runId to have one generated; reuse a runId to make a retry safe.', inputSchema: { ...runSchema, properties: { ...runSchema.properties, notify: { type: 'string', enum: ['auto', 'none'], default: 'auto', description: 'none: do not resume this thread on completion.' } } }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true } },
 +    { name: 'delegate_result', description: 'Collect a run once, after its completion event or on a later turn. Returns in_progress without logs, the terminal outcome, or recovery_required. Without runId, lists submitted runs whose results were never collected. Do not redispatch or poll.', inputSchema: { ...idSchema, required: [] }, annotations: { readOnlyHint: true, openWorldHint: false } },
 +  );
-   let transportOpen = true;
++  let transportOpen = true;
 +  let hostName = '';
 +  const terminal = new WeakMap(); // Tool result -> runId, marked collected once its response is sent.
 +  const deliveries = new Set();
 +  const levels = ['debug', 'info', 'notice', 'warning', 'error', 'critical', 'alert', 'emergency'];
 +  let minimumLevel = 'info';
-   const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
- 
++  const send = value => { if (transportOpen && !output.destroyed && !output.writableEnded) output.write(`${JSON.stringify(value)}\n`); };
++
 +  const claimsDirectory = join(registry.stateDirectory, 'workspace-claims');
 +  const deliveryPath = runId => join(registry.stateDirectory, runId, 'delivery.json');
 +  function recordDelivery(runId, change) {
@@ -672,70 +1882,88 @@ index 4a1b325..5564a7b 100644
 +    return own;
 +  }
 +
-   function prepare(args) {
-     onlyKeys(args, Object.keys(runSchema.properties));
++  function prepare(args) {
++    onlyKeys(args, Object.keys(runSchema.properties));
 +    if (!registry.relays.has(args.implementer)) throw Error(`Implementer is not registered. Registered: ${[...registry.relays.keys()].join(', ')}`);
 +    args = { ...args };
 +    args.runId ??= `${args.implementer}-${new Date().toISOString().slice(0, 19).replace(/[-:]/g, '')}-${randomBytes(3).toString('hex')}`;
-     validId(args.runId);
--    if (!registry.relays.has(args.implementer)) throw Error('Implementer is not registered');
++    validId(args.runId);
 +    args.outputDirectory ??= join(registry.artifactRoots[0], 'runs', args.runId);
 +    args.relayTimeoutSeconds ??= Math.min(DEFAULT_TIMEOUT_S, maxTimeout);
 +    if ((args.task === undefined) === (args.brief === undefined)) throw Error('Pass exactly one of task or brief');
 +    if (args.task !== undefined && (typeof args.task !== 'string' || !args.task.trim())) throw Error('task must be nonempty text');
 +    if (args.allowSharedWrites !== undefined && typeof args.allowSharedWrites !== 'boolean') throw Error('Invalid allowSharedWrites');
-     const workspace = realpathSync(absolute(args.workspace));
--    const brief = realpathSync(absolute(args.brief));
++    const workspace = realpathSync(absolute(args.workspace));
 +    const runDirectory = join(registry.stateDirectory, args.runId);
 +    if (existsSync(runDirectory)) throw Error(`runId ${args.runId} already used; collect it with delegate_result, never redispatch`);
 +    const brief = args.task === undefined ? realpathSync(absolute(args.brief)) : join(runDirectory, 'brief.txt');
-     const outputDirectory = futurePath(args.outputDirectory);
-     if (!statSync(workspace).isDirectory() || !within(workspace, registry.workspaceRoots)) throw Error('Workspace is outside configured roots');
--    if (!statSync(brief).isFile() || !within(brief, [...registry.workspaceRoots, ...registry.artifactRoots])) throw Error('Brief is outside configured roots');
++    const outputDirectory = futurePath(args.outputDirectory);
++    if (!statSync(workspace).isDirectory() || !within(workspace, registry.workspaceRoots)) throw Error('Workspace is outside configured roots');
 +    if (args.task === undefined && (!statSync(brief).isFile() || !within(brief, [...registry.workspaceRoots, ...registry.artifactRoots]))) throw Error('Brief is outside configured roots');
-     if (!within(outputDirectory, registry.artifactRoots) || within(outputDirectory, [registry.stateDirectory])) throw Error('Output must be in artifact roots and outside adapter state');
-     if (existsSync(outputDirectory)) throw Error('Use a fresh output directory');
-     const timeoutMs = args.relayTimeoutSeconds * 1000;
-     if (!Number.isInteger(args.relayTimeoutSeconds) || timeoutMs <= 0 || timeoutMs + DELIVERY_MARGIN_MS >= registry.budgetMs) throw Error('Host timeout must exceed relay timeout by more than thirty seconds');
--    const relayArgs = args.relayArgs ?? [];
++    if (!within(outputDirectory, registry.artifactRoots) || within(outputDirectory, [registry.stateDirectory])) throw Error('Output must be in artifact roots and outside adapter state');
++    if (existsSync(outputDirectory)) throw Error('Use a fresh output directory');
++    const timeoutMs = args.relayTimeoutSeconds * 1000;
++    if (!Number.isInteger(args.relayTimeoutSeconds) || timeoutMs <= 0 || timeoutMs + DELIVERY_MARGIN_MS >= registry.budgetMs) throw Error('Host timeout must exceed relay timeout by more than thirty seconds');
 +    let relayArgs = args.relayArgs ?? [];
-     if (!Array.isArray(relayArgs) || relayArgs.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw Error('relayArgs must be a string array');
-     for (const arg of relayArgs) if (COMMON_FLAGS.some(flag => arg === flag || arg.startsWith(`${flag}=`))) throw Error('Common flags must use structured inputs');
-     // Extra workspace access is checked without changing the relay-native argument array.
-@@ -127,12 +191,13 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
-         if (!value || !within(realpathSync(resolve(workspace, value)), registry.workspaceRoots)) throw Error('Extra workspace is outside configured roots');
-       }
-     }
--    const runDirectory = join(registry.stateDirectory, args.runId);
--    if (existsSync(runDirectory)) throw Error('runId already used; call delegate_wait');
++    if (!Array.isArray(relayArgs) || relayArgs.some(arg => typeof arg !== 'string' || arg.includes('\0'))) throw Error('relayArgs must be a string array');
++    for (const arg of relayArgs) if (COMMON_FLAGS.some(flag => arg === flag || arg.startsWith(`${flag}=`))) throw Error('Common flags must use structured inputs');
++    // Extra workspace access is checked without changing the relay-native argument array.
++    for (let i = 0; i < relayArgs.length; i++) {
++      if (relayArgs[i].startsWith('--add-dir=')) throw Error('Use a separate --add-dir value');
++      if (relayArgs[i] === '--add-dir') {
++        const value = relayArgs[++i];
++        if (!value || !within(realpathSync(resolve(workspace, value)), registry.workspaceRoots)) throw Error('Extra workspace is outside configured roots');
++      }
++    }
 +    relayArgs = [...workerArgs(args.implementer, args, relayArgs), ...relayArgs];
 +    if (args.implementer === 'opencode' && !relayArgs.some(arg => /^--(model|session|resume-last|lane)(=|$)/.test(arg))) throw Error('OpenCode has no safe default model: pass model as provider/model, or continue a session. Nothing was started.');
-     const relayPath = registry.relays.get(args.implementer);
-     if (realpathSync(relayPath) !== relayPath) throw Error('Registered relay identity changed; reload the registry');
-     const argv = [...relayArgs, '--brief', brief, '--cd', workspace, '--out-dir', outputDirectory, '--timeout', `${args.relayTimeoutSeconds}s`];
--    return { runId: args.runId, implementer: args.implementer, workspace, outputDirectory, runDirectory, relayPath, argv, timeoutMs };
++    const relayPath = registry.relays.get(args.implementer);
++    if (realpathSync(relayPath) !== relayPath) throw Error('Registered relay identity changed; reload the registry');
++    const argv = [...relayArgs, '--brief', brief, '--cd', workspace, '--out-dir', outputDirectory, '--timeout', `${args.relayTimeoutSeconds}s`];
 +    const requested = Object.fromEntries(OPTION_KEYS.filter(key => args[key]).map(key => [key, args[key]]));
 +    return { requested, readOnly: isReadOnly(args.implementer, relayArgs), allowSharedWrites: args.allowSharedWrites === true, task: args.task, brief, runId: args.runId, implementer: args.implementer, workspace, outputDirectory, runDirectory, relayPath, argv, timeoutMs };
-   }
- 
-   async function terminate(job) {
-@@ -166,17 +231,27 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
-     return job.termination;
-   }
- 
--  function launch(args) {
++  }
++
++  async function terminate(job) {
++    if (job.anchorExited) return job.cleanup; // Native parent-death cleanup owns the tree now; never signal an old PID.
++    if (job.exited || job.ownerExited || job.child.exitCode !== null) return;
++    if (process.platform === 'win32') {
++      await new Promise((resolveStop, rejectStop) => {
++        const systemRoot = process.env.SystemRoot || process.env.WINDIR;
++        if (!systemRoot) { rejectStop(Error('Windows system directory is unavailable')); return; }
++        const killer = spawn(join(systemRoot, 'System32', 'taskkill.exe'), ['/PID', String(job.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
++        const limit = setTimeout(() => { killer.kill(); rejectStop(Error('Process-tree termination timed out')); }, 5000);
++        killer.once('error', error => { clearTimeout(limit); rejectStop(error); });
++        killer.once('exit', code => { clearTimeout(limit); if (code === 0 || job.ownerExited) resolveStop(); else rejectStop(Error(`Process-tree termination failed (${code})`)); });
++      });
++    } else {
++      try { process.kill(-job.child.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
++      // Sweep the owned process group even if its parent exits before a stubborn descendant.
++      await new Promise(resolveGrace => setTimeout(resolveGrace, 3500));
++      if (job.anchorExited) { await job.cleanup; return; } // Never signal a recycled group ID.
++      try { process.kill(-job.child.pid, 'SIGKILL'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
++    }
++  }
++  function stop(job, reason) {
++    if (job.anchorExited) return job.cleanup;
++    if (job.exited || job.ownerExited) return job.termination ?? Promise.resolve();
++    if (!job.termination) {
++      job.stopReason = reason;
++      job.termination = terminate(job);
++      job.termination.catch(error => { job.errors.push(error.message); });
++    }
++    return job.termination;
++  }
++
 +  function launch(args, submission = {}) {
-     if (closing) throw Error('Server is shutting down; no new delegation is accepted');
-     const spec = prepare(args);
-     mkdirSync(registry.stateDirectory, { recursive: true });
-     mkdirSync(join(registry.stateDirectory, 'output-claims'), { recursive: true });
-     mkdirSync(spec.runDirectory); // Exclusive durable run claim, including across server instances.
++    if (closing) throw Error('Server is shutting down; no new delegation is accepted');
++    const spec = prepare(args);
++    mkdirSync(registry.stateDirectory, { recursive: true });
++    mkdirSync(join(registry.stateDirectory, 'output-claims'), { recursive: true });
++    mkdirSync(spec.runDirectory); // Exclusive durable run claim, including across server instances.
 +    const removeClaim = () => { if (spec.workspaceClaim) rmSync(spec.workspaceClaim, { force: true }); };
-     const outputKey = createHash('sha256').update(process.platform === 'win32' ? spec.outputDirectory.toLowerCase() : spec.outputDirectory).digest('hex');
-     const claim = join(registry.stateDirectory, 'output-claims', outputKey);
--    const manifest = { runId: spec.runId, implementer: spec.implementer, outputDirectory: spec.outputDirectory, resultPath: join(spec.outputDirectory, 'result.json'), stdoutPath: join(spec.runDirectory, 'stdout.log'), stderrPath: join(spec.runDirectory, 'stderr.log'), phase: 'claimed' };
--    try { writeFileSync(claim, spec.runId, { flag: 'wx', mode: 0o600 }); persist(join(spec.runDirectory, 'run.json'), manifest); }
--    catch (error) { persist(join(spec.runDirectory, 'outcome.json'), { ...manifest, adapterStatus: 'failed', error: error.message }); throw error; }
++    const outputKey = createHash('sha256').update(process.platform === 'win32' ? spec.outputDirectory.toLowerCase() : spec.outputDirectory).digest('hex');
++    const claim = join(registry.stateDirectory, 'output-claims', outputKey);
 +    const manifest = { runId: spec.runId, implementer: spec.implementer, workspace: spec.workspace, readOnly: spec.readOnly, requested: spec.requested, ...submission, startedAt: new Date().toISOString(), outputDirectory: spec.outputDirectory, resultPath: join(spec.outputDirectory, 'result.json'), stdoutPath: join(spec.runDirectory, 'stdout.log'), stderrPath: join(spec.runDirectory, 'stderr.log'), phase: 'claimed' };
 +    try {
 +      if (!spec.readOnly && !spec.allowSharedWrites) spec.workspaceClaim = claimWorkspace(spec);
@@ -748,25 +1976,64 @@ index 4a1b325..5564a7b 100644
 +      persist(join(spec.runDirectory, 'outcome.json'), { ...manifest, submitted: false, adapterStatus: 'failed', error: error.message });
 +      throw error;
 +    }
-     const stdout = createWriteStream(manifest.stdoutPath, { flags: 'wx', mode: 0o600 });
-     const stderr = createWriteStream(manifest.stderrPath, { flags: 'wx', mode: 0o600 });
-     const stdoutDone = finished(stdout).catch(error => error);
-@@ -225,28 +300,77 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
-         if (owner.error) job.errors.push(owner.error);
-         if (process.platform === 'win32' && owner.ownerExitCode !== relayExit.exitCode && !job.stopReason) job.errors.push('Windows job owner did not close normally');
-       } catch { if (!job.stopReason) job.errors.push('Ownership supervisor exited without a terminal outcome'); }
--      const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors };
++    const stdout = createWriteStream(manifest.stdoutPath, { flags: 'wx', mode: 0o600 });
++    const stderr = createWriteStream(manifest.stderrPath, { flags: 'wx', mode: 0o600 });
++    const stdoutDone = finished(stdout).catch(error => error);
++    const stderrDone = finished(stderr).catch(error => error);
++    const ownerSpec = join(spec.runDirectory, 'owner-spec.json');
++    persist(ownerSpec, { node: process.execPath, relayPath: spec.relayPath, argv: spec.argv, workspace: spec.workspace, runDirectory: spec.runDirectory });
++    const child = spawn(process.execPath, [fileURLToPath(new URL('./supervisor.mjs', import.meta.url)), ownerSpec], { cwd: spec.workspace, windowsHide: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
++    const job = { child, errors: [], stopReason: null, termination: null, ownerExited: false, anchorExited: false, cleanup: Promise.resolve(), exited: false };
++    jobs.set(spec.runId, job);
++    const guard = setTimeout(() => { stop(job, 'adapter_timeout').catch(() => {}); }, spec.timeoutMs + GRACE_MS);
++    child.once('error', error => { job.errors.push(error.message); });
++    child.once('exit', () => {
++      job.anchorExited = true;
++      clearTimeout(guard);
++      job.cleanup = (async () => {
++        if (process.platform === 'linux' && existsSync(join(spec.runDirectory, 'owner-ready.json'))) {
++          const deadline = Date.now() + 5000;
++          while (!existsSync(join(spec.runDirectory, 'owner-closed.json'))) {
++            if (Date.now() >= deadline) throw Error('Linux ownership cleanup was not confirmed after supervisor exit');
++            await new Promise(resolveCleanup => setTimeout(resolveCleanup, 20));
++          }
++        }
++        job.ownerExited = true;
++      })();
++      job.cleanup.catch(error => { job.errors.push(error.message); });
++      const drain = setTimeout(() => { if (!job.exited) { child.stdout.destroy(); child.stderr.destroy(); stdout.end(); stderr.end(); } }, 1000);
++      drain.unref();
++    });
++    for (const [source, target] of [[child.stdout, stdout], [child.stderr, stderr]]) {
++      target.once('error', () => { source.unpipe(target); source.resume(); });
++      source.pipe(target);
++    }
++    job.done = new Promise(resolveDone => child.once('close', async (exitCode, signal) => {
++      clearTimeout(guard);
++      if (job.termination) await job.termination.catch(() => {});
++      await job.cleanup.catch(() => {});
++      job.exited = true;
++      stdout.end(); stderr.end();
++      for (const error of await Promise.all([stdoutDone, stderrDone])) if (error) job.errors.push(error.message);
++      let result = {};
++      try { result = opaqueResult(manifest.resultPath); } catch (error) { job.errors.push(error.message); }
++      let relayExit = { exitCode, signal };
++      try { relayExit = JSON.parse(readFileSync(join(spec.runDirectory, 'relay-exit.json'), 'utf8')); } catch {}
++      try {
++        const owner = JSON.parse(readFileSync(join(spec.runDirectory, 'owner-outcome.json'), 'utf8'));
++        if (owner.error) job.errors.push(owner.error);
++        if (process.platform === 'win32' && owner.ownerExitCode !== relayExit.exitCode && !job.stopReason) job.errors.push('Windows job owner did not close normally');
++      } catch { if (!job.stopReason) job.errors.push('Ownership supervisor exited without a terminal outcome'); }
 +      const outcome = { ...manifest, ...result, ...relayExit, phase: 'closed', adapterStatus: job.stopReason || (exitCode === 0 && relayExit.exitCode === 0 && !job.errors.length ? 'completed' : 'failed'), errors: job.errors, finishedAt: new Date().toISOString() };
 +      outcome.summary = summarize(outcome);
 +      delete outcome.dirtyBefore;
-       try { persist(join(spec.runDirectory, 'outcome.json'), outcome); } catch (error) { outcome.adapterStatus = 'failed'; outcome.errors.push(error.message); }
++      try { persist(join(spec.runDirectory, 'outcome.json'), outcome); } catch (error) { outcome.adapterStatus = 'failed'; outcome.errors.push(error.message); }
 +      removeClaim();
 +      job.outcome = outcome;
-       resolveDone(outcome);
-     }));
--    return job.done;
++      resolveDone(outcome);
++    }));
 +    return { runId: spec.runId, done: job.done };
-   }
++  }
 +  /** After the outcome is durable: tell the connected client, then resume the thread if nobody collected it. */
 +  async function deliver(outcome) {
 +    const { runId, adapterStatus, threadId } = outcome;
@@ -795,9 +2062,7 @@ index 4a1b325..5564a7b 100644
 +    return runs.sort((a, b) => b.startedAt.localeCompare(a.startedAt)).slice(0, 20);
 +  }
 +  function collect(outcome) { const result = toolResult(outcome); terminal.set(result, outcome.runId); return result; }
- 
--  async function callTool(name, args) {
--    if (name === 'delegate_run') return toolResult(await launch(args));
++
 +  async function callTool(name, args, meta) {
 +    if (name === 'delegate_run') return collect(await launch(args).done);
 +    if (name === 'delegate_submit') {
@@ -814,34 +2079,36 @@ index 4a1b325..5564a7b 100644
 +      onlyKeys(args ?? {}, []);
 +      return { content: [{ type: 'text', text: JSON.stringify({ uncollected: uncollected() }) }], isError: false };
 +    }
-     onlyKeys(args, ['runId']); validId(args.runId);
-     const job = jobs.get(args.runId);
--    if (name === 'delegate_wait') {
--      if (job) return toolResult(await job.done);
++    onlyKeys(args, ['runId']); validId(args.runId);
++    const job = jobs.get(args.runId);
 +    if (name === 'delegate_wait' || name === 'delegate_result') {
 +      if (job) {
 +        if (name === 'delegate_wait') return collect(await job.done);
 +        return job.outcome ? collect(job.outcome) : receipt(args.runId, 'in_progress');
 +      }
-       const runDirectory = join(registry.stateDirectory, args.runId);
--      if (existsSync(join(runDirectory, 'outcome.json'))) return toolResult(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
++      const runDirectory = join(registry.stateDirectory, args.runId);
 +      if (existsSync(join(runDirectory, 'outcome.json'))) return collect(JSON.parse(readFileSync(join(runDirectory, 'outcome.json'), 'utf8')));
-       if (!existsSync(runDirectory)) throw Error('Unknown runId');
-       return toolResult({ runId: args.runId, adapterStatus: 'recovery_required', runDirectory, errors: ['No persisted terminal outcome or live owned job; inspect artifacts, never redispatch automatically or adopt an old PID.'] });
-     }
-     if (name === 'delegate_abort') {
-       if (!job) throw Error('Abort only applies to a live job owned by this server');
-       await stop(job, 'aborted');
--      return toolResult(await job.done);
++      if (!existsSync(runDirectory)) throw Error('Unknown runId');
++      return toolResult({ runId: args.runId, adapterStatus: 'recovery_required', runDirectory, errors: ['No persisted terminal outcome or live owned job; inspect artifacts, never redispatch automatically or adopt an old PID.'] });
++    }
++    if (name === 'delegate_abort') {
++      if (!job) throw Error('Abort only applies to a live job owned by this server');
++      await stop(job, 'aborted');
 +      return collect(await job.done);
-     }
-     throw Error('Unknown tool');
-   }
-@@ -261,19 +385,31 @@ export function startServer({ registryFile = process.env.CODEX_BACKGROUND_REGIST
-     if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
-     active.add(request.id);
-     (async () => {
--      if (request.method === 'initialize') return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {} }, serverInfo: { name: 'codex-background', version: '0.5.0' }, instructions: `Codex only. Delegate through a registered relay with one pending delegate_run call. No sleep/status/log polling or intermediate progress. An interrupted wait can reattach by runId; only delegate_abort stops a job. Keep the outer host call pending, review opaque resultText, rerun gates and land through the selected delegate skill. Write the brief to ${artifactRoot}/briefs/<runId>.txt (or anywhere inside an approved workspace or artifact root) and use ${artifactRoot}/runs/<runId> as outputDirectory.` };
++    }
++    throw Error('Unknown tool');
++  }
++
++  const lines = createInterface({ input, crlfDelay: Infinity });
++  lines.on('line', line => {
++    let request;
++    try { request = JSON.parse(line); } catch { send({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } }); return; }
++    if (!request || typeof request !== 'object' || Array.isArray(request)) { send({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid request' } }); return; }
++    if (request.method === 'notifications/cancelled') { if (active.has(request.params?.requestId)) cancelled.add(request.params.requestId); return; }
++    if (!Object.hasOwn(request, 'id')) return;
++    if (active.has(request.id)) { send({ jsonrpc: '2.0', id: request.id, error: { code: -32600, message: 'Duplicate request ID' } }); return; }
++    active.add(request.id);
++    (async () => {
 +      if (request.method === 'initialize') {
 +        hostName = request.params?.clientInfo?.name ?? '';
 +        return { protocolVersion: request.params?.protocolVersion || '2024-11-05', capabilities: { tools: {}, logging: {} }, serverInfo: { name: 'codex-background', version: '0.6.0' }, instructions: `Delegate to a registered CLI worker inside an existing workspace; no worktree, branch or Bridge job. Use delegate_submit with implementer, workspace and task (plus model, provider, effort, readOnly or session when the user chose them), tell the user the runId, then end the turn or do independent work. Completion starts a new turn in this thread: call delegate_result once, review the real diff and report. Never sleep or poll. After an interruption, delegate_result without runId lists uncollected runs. delegate_run is the blocking form; delegate_wait reattaches; delegate_abort stops a live owned job. A submitted run needs this server to stay connected until it closes. A completed run is not a verified change. Artifacts live under ${artifactRoot}.` };
@@ -851,57 +2118,213 @@ index 4a1b325..5564a7b 100644
 +        minimumLevel = request.params.level;
 +        return {};
 +      }
-       if (request.method === 'ping') return {};
-       if (request.method === 'tools/list') return { tools };
-       if (request.method === 'tools/call') {
--        try { return await callTool(request.params?.name, request.params?.arguments); }
++      if (request.method === 'ping') return {};
++      if (request.method === 'tools/list') return { tools };
++      if (request.method === 'tools/call') {
 +        try { return await callTool(request.params?.name, request.params?.arguments, request.params?._meta); }
-         catch (error) { return { content: [{ type: 'text', text: error.message }], isError: true }; }
-       }
-       throw Error('Unknown method');
--    })().then(result => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, result }); }, error => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: error.message } }); }).finally(() => { active.delete(request.id); cancelled.delete(request.id); });
++        catch (error) { return { content: [{ type: 'text', text: error.message }], isError: true }; }
++      }
++      throw Error('Unknown method');
 +    })().then(result => {
 +      if (cancelled.has(request.id)) return;
 +      send({ jsonrpc: '2.0', id: request.id, result });
 +      if (transportOpen && terminal.has(result)) recordDelivery(terminal.get(result), { collectedAt: new Date().toISOString() });
 +    }, error => { if (!cancelled.has(request.id)) send({ jsonrpc: '2.0', id: request.id, error: { code: -32601, message: error.message } }); }).finally(() => { active.delete(request.id); cancelled.delete(request.id); });
-   });
-   let closing;
-   function shutdown() {
--    closing ??= Promise.allSettled([...jobs.values()].map(async job => { await stop(job, 'aborted'); await job.done; })).then(() => { lines.close(); });
++  });
++  let closing;
++  function shutdown() {
 +    closing ??= Promise.allSettled([...jobs.values()].map(async job => { await stop(job, 'aborted'); await job.done; })).then(() => Promise.allSettled([...deliveries])).then(() => { lines.close(); });
-     return closing;
-   }
-   lines.once('close', () => { transportOpen = false; shutdown().catch(() => {}); });
++    return closing;
++  }
++  lines.once('close', () => { transportOpen = false; shutdown().catch(() => {}); });
++  output.once('error', () => { transportOpen = false; shutdown().catch(() => {}); });
++  for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { shutdown().finally(() => { process.exitCode = 128; }); });
++  return { shutdown };
++}
++
++if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
++  try { startServer(); } catch (error) { process.stderr.write(`${error.message}\nTo configure codex-background, run: node "${fileURLToPath(new URL('./bootstrap.mjs', import.meta.url))}"\n`); process.exitCode = 1; }
++}
 diff --git a/codex-background/scripts/server.test.mjs b/codex-background/scripts/server.test.mjs
-index 08b4a89..49d44a7 100644
---- a/codex-background/scripts/server.test.mjs
+new file mode 100644
+index 0000000..49d44a7
+--- /dev/null
 +++ b/codex-background/scripts/server.test.mjs
-@@ -27,6 +27,11 @@ function result(code = 0) {
- if (spec.mode === 'usage') process.exit(2);
- if (spec.mode === 'missing') process.exit(0);
- if (spec.earlyResult) writeFileSync(join(out, 'result.json'), 'early opaque report');
+@@ -0,0 +1,396 @@
++import assert from 'node:assert/strict';
++import { test } from 'node:test';
++import { spawn } from 'node:child_process';
++import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
++import { tmpdir } from 'node:os';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++import { createInterface } from 'node:readline';
++import { setTimeout as delay } from 'node:timers/promises';
++
++const SERVER = fileURLToPath(new URL('./server.mjs', import.meta.url));
++const fixture = String.raw`import { spawn } from 'node:child_process';
++import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { setTimeout as delay } from 'node:timers/promises';
++const argv = process.argv.slice(2);
++const get = flag => argv[argv.indexOf(flag) + 1];
++const spec = JSON.parse(readFileSync(get('--brief'), 'utf8'));
++if (spec.delayOutput) await delay(spec.delayOutput);
++const out = get('--out-dir'); mkdirSync(out, { recursive: true });
++writeFileSync(join(out, 'received.json'), JSON.stringify(argv));
++function result(code = 0) {
++  const text = spec.raw ?? JSON.stringify({ finalMessage: 'report\nexact', threadId: 'Opaque:Thread/9', artifacts: { custom: true }, status: code ? 'timeout' : 'completed' }, null, 2);
++  writeFileSync(join(out, 'result.json'), spec.binary ? Buffer.from([255, 0, 254]) : text);
++  process.exit(code);
++}
++if (spec.mode === 'usage') process.exit(2);
++if (spec.mode === 'missing') process.exit(0);
++if (spec.earlyResult) writeFileSync(join(out, 'result.json'), 'early opaque report');
 +if (spec.gated) {
 +  for (let i = 0; i < 200 && !existsSync(join(out, 'release')); i++) await delay(50);
 +  if (!existsSync(join(out, 'release'))) throw Error('Fixture was never released');
 +  result();
 +}
- if (spec.mode === 'orphan') {
-   const ready = join(out, 'child-ready');
-   const program = "require('node:fs').writeFileSync(process.argv[1],'ready');" + (spec.childLifetime ? 'setTimeout(()=>{},' + spec.childLifetime + ')' : "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)");
-@@ -149,7 +154,7 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
-   try {
-     await c.request('initialize', { protocolVersion: '2024-11-05' }).promise;
-     const listed = await c.request('tools/list', {}).promise;
--    assert.deepEqual(listed.result.tools.map(tool => tool.name), ['delegate_run', 'delegate_wait', 'delegate_abort']);
++if (spec.mode === 'orphan') {
++  const ready = join(out, 'child-ready');
++  const program = "require('node:fs').writeFileSync(process.argv[1],'ready');" + (spec.childLifetime ? 'setTimeout(()=>{},' + spec.childLifetime + ')' : "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)");
++  const child = spawn(process.execPath, ['-e', program, ready], { stdio: 'ignore', windowsHide: true, detached: true });
++  for (let i = 0; i < 100 && !existsSync(ready); i++) await delay(50);
++  if (!existsSync(ready)) throw Error('Orphan fixture failed to start');
++  writeFileSync(join(out, 'child.pid'), String(child.pid));
++  writeFileSync(join(out, 'result.json'), 'parent finished, owned descendant still alive');
++  process.exit(0);
++}
++if (spec.mode === 'stuck') {
++  const child = spawn(process.execPath, ['-e', "process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"], { stdio: 'ignore', windowsHide: true });
++  writeFileSync(join(out, 'child.pid'), String(child.pid));
++  process.on('SIGTERM', () => process.exit(143));
++  setInterval(()=>{},1000);
++} else {
++  const noise = setInterval(()=>{process.stdout.write('progress stdout\n');process.stderr.write('progress stderr\n');}, 100);
++  await delay(spec.delayMs ?? 100); clearInterval(noise); result(spec.code ?? 0);
++}
++`;
++function setup(suffix = '') {
++  const root = mkdtempSync(join(tmpdir(), `codex-background-${suffix}`));
++  const workspace = join(root, 'work'), artifacts = join(root, 'artifacts'), state = join(artifacts, 'state');
++  mkdirSync(workspace); mkdirSync(artifacts);
++  const relays = {};
++  for (const key of ['agy', 'codex', 'zcode', 'cline', 'opencode']) {
++    const scripts = join(root, key + '-delegate', 'scripts'); mkdirSync(scripts, { recursive: true });
++    relays[key] = join(scripts, 'relay.mjs'); writeFileSync(relays[key], fixture);
++  }
++  const registryFile = join(root, 'registry.json');
++  const registry = { schema: 'codex-background.registry.v1', hostToolTimeoutSeconds: 180, stateDirectory: state, workspaceRoots: [workspace], artifactRoots: [artifacts], relays };
++  writeFileSync(registryFile, JSON.stringify(registry));
++  return { root, workspace, artifacts, state, registryFile, registry };
++}
++function client(s) {
++  const child = spawn(process.execPath, [SERVER], { env: { ...process.env, CODEX_BACKGROUND_REGISTRY: s.registryFile }, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
++  const pending = new Map(), messages = [], calls = []; let id = 0, stderr = '';
++  child.stderr.on('data', chunk => { stderr += chunk; });
++  const closed = new Promise(resolve => child.once('close', resolve));
++  createInterface({ input: child.stdout }).on('line', line => {
++    const message = JSON.parse(line); messages.push(message);
++    if (pending.has(message.id)) { pending.get(message.id)(message); pending.delete(message.id); }
++  });
++  function request(method, params) {
++    const requestId = ++id;
++    if (method === 'tools/call') calls.push(params);
++    const promise = new Promise(resolve => pending.set(requestId, resolve));
++    child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params }) + '\n');
++    return { id: requestId, promise };
++  }
++  const tool = (name, args) => request('tools/call', { name, arguments: args });
++  function args(runId, spec = {}, overrides = {}) {
++    const brief = join(s.workspace, runId + '.json'); writeFileSync(brief, JSON.stringify(spec));
++    return { runId, implementer: 'agy', brief, workspace: s.workspace, outputDirectory: join(s.artifacts, runId), relayTimeoutSeconds: 90, relayArgs: [], ...overrides };
++  }
++  return { child, messages, calls, closed, request, tool, args,
++    run: (runId, spec, overrides) => tool('delegate_run', args(runId, spec, overrides)),
++    async close() { child.stdin.end(); await closed; assert.equal(stderr, '', 'no child stderr reaches MCP transport'); },
++  };
++}
++function outcome(response) { assert.ok(response.result, JSON.stringify(response)); return JSON.parse(response.result.content[0].text); }
++async function until(fn) { for (let i = 0; i < 200; i++) { if (fn()) return; await delay(50); } assert.ok(fn(), 'fixture became ready'); }
++function alive(pid) {
++  try { process.kill(pid, 0); } catch { return false; }
++  try { return !/\)\s+Z\s/.test(readFileSync('/proc/' + pid + '/stat', 'utf8')); } catch { return true; }
++}
++async function clean(s, c) { await c.close(); rmSync(s.root, { recursive: true, force: true }); }
++
++test('listing tools is read-only and dispatch creates missing state', { skip: !['linux', 'win32'].includes(process.platform), timeout: 15000 }, async () => {
++  const s = setup(), c = client(s);
++  try {
++    const listed = await c.request('tools/list', {}).promise;
++    assert.ok(listed.result.tools.some(tool => tool.name === 'delegate_run'));
++    assert.equal(existsSync(s.state), false);
++    const response = await c.run('first', {}).promise;
++    assert.equal(outcome(response).adapterStatus, 'completed');
++    assert.equal(existsSync(join(s.state, 'output-claims')), true);
++    assert.equal(existsSync(join(s.state, 'first', 'outcome.json')), true);
++  } finally { await clean(s, c); }
++});
++
++test('Windows ownership preserves UTF-8 launch paths and relay arguments', { skip: process.platform !== 'win32', timeout: 15000 }, async () => {
++  const s = setup('café مرحبا 漢字-'), c = client(s);
++  try {
++    const native = ['--label', 'résumé مرحبا 漢字'];
++    const response = await c.run('unicode', {}, { relayArgs: native }).promise;
++    const value = outcome(response);
++    assert.equal(value.adapterStatus, 'completed');
++    assert.equal(response.result.isError, false);
++    const received = JSON.parse(readFileSync(join(value.outputDirectory, 'received.json'), 'utf8'));
++    assert.deepEqual(received.slice(0, native.length), native);
++    assert.equal(received[received.indexOf('--cd') + 1], s.workspace);
++    assert.equal(received[received.indexOf('--out-dir') + 1], value.outputDirectory);
++  } finally { await clean(s, c); }
++});
++
++test('host tool timeout requires a dispatchable integer budget', { skip: !['linux', 'win32'].includes(process.platform), timeout: 10000 }, async () => {
++  const s = setup();
++  s.registry.hostToolTimeoutSeconds = 31;
++  writeFileSync(s.registryFile, JSON.stringify(s.registry));
++  const rejected = spawn(process.execPath, [SERVER], { env: { ...process.env, CODEX_BACKGROUND_REGISTRY: s.registryFile }, stdio: ['ignore', 'pipe', 'pipe'] });
++  let stderr = '';
++  rejected.stderr.on('data', chunk => { stderr += chunk; });
++  const code = await new Promise(resolve => rejected.once('close', resolve));
++  assert.equal(code, 1);
++  assert.match(stderr, /Invalid host tool timeout/);
++  s.registry.hostToolTimeoutSeconds = 32;
++  writeFileSync(s.registryFile, JSON.stringify(s.registry));
++  const c = client(s);
++  try {
++    const listed = await c.request('tools/list', {}).promise;
++    const timeout = listed.result.tools.find(tool => tool.name === 'delegate_run').inputSchema.properties.relayTimeoutSeconds;
++    assert.equal(timeout.minimum, 1);
++    assert.equal(timeout.maximum, 1);
++  } finally { await clean(s, c); }
++});
++
++test('one pending MCP invocation stays quiet for more than sixty seconds', { timeout: 85000 }, async t => {
++  const s = setup(), c = client(s);
++  try {
++    await c.request('initialize', { protocolVersion: '2024-11-05' }).promise;
++    const listed = await c.request('tools/list', {}).promise;
 +    assert.deepEqual(listed.result.tools.map(tool => tool.name), ['delegate_run', 'delegate_wait', 'delegate_abort', 'delegate_submit', 'delegate_result']);
-     const started = Date.now();
-     const native = ['--session', 'Opaque:Resume/ID', '--effort', 'high', '--fixture-values', '', 'space value', 'quote"value', 'trailing\\', 'slash\\"quote'];
-     const call = c.run('long', { delayMs: 65000 }, { relayArgs: native });
-@@ -167,6 +172,38 @@ test('one pending MCP invocation stays quiet for more than sixty seconds', { tim
-     t.diagnostic(JSON.stringify({ elapsedMs, mcpToolInvocations: 1, intermediateMessages: 0, completionResponses: 1 }));
-   } finally { await clean(s, c); }
- });
++    const started = Date.now();
++    const native = ['--session', 'Opaque:Resume/ID', '--effort', 'high', '--fixture-values', '', 'space value', 'quote"value', 'trailing\\', 'slash\\"quote'];
++    const call = c.run('long', { delayMs: 65000 }, { relayArgs: native });
++    const response = await call.promise, value = outcome(response), elapsedMs = Date.now() - started;
++    assert.ok(elapsedMs >= 65000); assert.equal(c.calls.length, 1); assert.equal(c.messages.length, 3);
++    assert.equal(c.messages.filter(m => m.id === call.id).length, 1);
++    assert.equal(c.messages.filter(m => !Object.hasOwn(m, 'id')).length, 0);
++    assert.equal(value.adapterStatus, 'completed'); assert.equal(response.result.isError, false);
++    assert.equal(value.resultText, readFileSync(value.resultPath, 'utf8'));
++    assert.equal(JSON.parse(value.resultText).threadId, 'Opaque:Thread/9');
++    assert.equal(JSON.parse(value.resultText).finalMessage, 'report\nexact');
++    assert.deepEqual(JSON.parse(readFileSync(join(value.outputDirectory, 'received.json'), 'utf8')).slice(0, native.length), native);
++    assert.match(readFileSync(value.stdoutPath, 'utf8'), /progress stdout/);
++    assert.match(readFileSync(value.stderrPath, 'utf8'), /progress stderr/);
++    t.diagnostic(JSON.stringify({ elapsedMs, mcpToolInvocations: 1, intermediateMessages: 0, completionResponses: 1 }));
++  } finally { await clean(s, c); }
++});
 +test('OpenCode submission returns before relay closure and later returns the opaque result', { timeout: 15000 }, async () => {
 +  const s = setup(), c = client(s);
 +  try {
@@ -934,15 +2357,202 @@ index 08b4a89..49d44a7 100644
 +  } finally { await clean(s, c); }
 +});
 +
- test('opaque result bytes and nonzero relay failures are preserved', async () => {
-   const s = setup(), c = client(s);
-   try {
++test('opaque result bytes and nonzero relay failures are preserved', async () => {
++  const s = setup(), c = client(s);
++  try {
++    for (const [id, spec] of [['opaque', { raw: 'not JSON\n  unchanged' }], ['binary', { binary: true }], ['failed', { code: 1 }], ['timeout', { code: 124 }], ['usage', { mode: 'usage' }], ['missing', { mode: 'missing' }]]) {
++      const response = await c.run(id, spec).promise, value = outcome(response);
++      assert.equal(response.result.isError, ['failed', 'timeout', 'usage', 'missing'].includes(id), JSON.stringify(response) + readFileSync(value.stderrPath, 'utf8'));
++      if (id === 'usage' || id === 'missing') { assert.equal(existsSync(value.resultPath), false); assert.equal(value.resultText, undefined); }
++      else assert.deepEqual(Buffer.from(value.resultText, value.resultEncoding === 'base64' ? 'base64' : 'utf8'), readFileSync(value.resultPath));
++    }
++  } finally { await clean(s, c); }
++});
++test('cancelling a wait preserves the job; reattach does not redispatch', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const call = c.run('cancel', { delayMs: 1000 });
++    c.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: call.id } }) + '\n');
++    assert.equal((await c.tool('delegate_run', { runId: 'cancel', implementer: 'agy', brief: join(s.workspace, 'cancel.json'), workspace: s.workspace, outputDirectory: join(s.artifacts, 'another'), relayTimeoutSeconds: 90 }).promise).result.isError, true);
++    const value = outcome(await c.tool('delegate_wait', { runId: 'cancel' }).promise);
++    assert.equal(value.adapterStatus, 'completed'); assert.equal(c.messages.filter(m => m.id === call.id).length, 0);
++    assert.equal(JSON.parse(readFileSync(join(value.outputDirectory, 'received.json'), 'utf8')).filter(arg => arg === '--brief').length, 1);
++  } finally { await clean(s, c); }
++});
++test('explicit abort terminates the owned tree and preserves artifacts', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const call = c.run('abort', { mode: 'stuck' }); const pidFile = join(s.artifacts, 'abort', 'child.pid');
++    await until(() => existsSync(pidFile)); const pid = Number(readFileSync(pidFile));
++    const value = outcome(await c.tool('delegate_abort', { runId: 'abort' }).promise);
++    assert.equal(value.adapterStatus, 'aborted'); assert.equal(outcome(await call.promise).adapterStatus, 'aborted');
++    await until(() => !alive(pid)); assert.equal(existsSync(pidFile), true); assert.equal(value.resultText, undefined);
++  } finally { await clean(s, c); }
++});
++test('adapter guard bounds a relay that ignores its own timeout', { timeout: 23000 }, async () => {
++  const s = setup(), c = client(s);
++  try {
++    const started = Date.now(); const value = outcome(await c.run('guard', { mode: 'stuck' }, { relayTimeoutSeconds: 1 }).promise);
++    assert.equal(value.adapterStatus, 'adapter_timeout'); assert.ok(Date.now() - started >= 16000);
++    await until(() => !alive(Number(readFileSync(join(value.outputDirectory, 'child.pid')))));
++  } finally { await clean(s, c); }
++});
++test('server shutdown aborts owned jobs and terminal outcomes survive restart', async () => {
++  const s = setup(), c = client(s);
++  try {
++    c.run('shutdown', { mode: 'stuck' }); const pidFile = join(s.artifacts, 'shutdown', 'child.pid');
++    await until(() => existsSync(pidFile)); const pid = Number(readFileSync(pidFile));
++    c.child.stdout.destroy(); // A disconnected host must not crash cleanup with EPIPE.
++    await c.close(); await until(() => !alive(pid));
++    const next = client(s);
++    try { assert.equal(outcome(await next.tool('delegate_wait', { runId: 'shutdown' }).promise).adapterStatus, 'aborted'); }
++    finally { await next.close(); }
++  } finally { await c.close(); rmSync(s.root, { recursive: true, force: true }); }
++});
++test('restart recovers terminal reports and unresolved state never adopts a PID', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const original = outcome(await c.run('done', {}).promise); await c.close();
++    mkdirSync(join(s.state, 'unresolved')); writeFileSync(join(s.state, 'unresolved', 'run.json'), JSON.stringify({ pid: process.pid }));
++    const next = client(s);
++    try {
++      assert.deepEqual(outcome(await next.tool('delegate_wait', { runId: 'done' }).promise), original);
++      assert.equal(outcome(await next.tool('delegate_wait', { runId: 'unresolved' }).promise).adapterStatus, 'recovery_required');
++      assert.equal((await next.tool('delegate_abort', { runId: 'unresolved' }).promise).result.isError, true);
++      assert.equal((await next.run('done', {}).promise).result.isError, true);
++      assert.equal(alive(process.pid), true);
++    } finally { await next.close(); }
++  } finally { rmSync(s.root, { recursive: true, force: true }); }
++});
++test('configured roots, host budget, executable injection and common overrides fail before dispatch', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const cases = [{ implementer: 'missing' }, { relayPath: SERVER }, { workspace: s.root }, { brief: SERVER }, { outputDirectory: join(s.state, 'wrong') }, { outputDirectory: join(s.root, 'outside') }, { relayTimeoutSeconds: 150 }, { relayTimeoutSeconds: 0 }, { relayArgs: ['--timeout=1s'] }, { relayArgs: ['--brief', SERVER] }, { relayArgs: ['--add-dir', s.root] }];
++    for (let i = 0; i < cases.length; i++) {
++      assert.equal((await c.run('bad-' + i, {}, cases[i]).promise).result.isError, true);
++      assert.equal(existsSync(join(s.state, 'bad-' + i)), false);
++    }
++  } finally { await clean(s, c); }
++});
++test('exclusive output claims prevent concurrent delegation across server instances', async () => {
++  const s = setup(), c = client(s), other = client(s);
++  try {
++    const call = c.run('first', { delayOutput: 1000 }); await until(() => existsSync(join(s.state, 'first', 'run.json')));
++    assert.equal((await other.run('second', {}, { outputDirectory: join(s.artifacts, 'first') }).promise).result.isError, true);
++    assert.equal(outcome(await call.promise).adapterStatus, 'completed');
++  } finally { await other.close(); await clean(s, c); }
++});
++test('registry rejects executables and mismatched implementer paths at startup', async () => {
++  const s = setup();
++  try {
++    for (const relay of [process.execPath, s.registry.relays.codex]) {
++      writeFileSync(s.registryFile, JSON.stringify({ ...s.registry, relays: { agy: relay } }));
++      const child = spawn(process.execPath, [SERVER], { env: { ...process.env, CODEX_BACKGROUND_REGISTRY: s.registryFile }, stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
++      const code = await new Promise(resolve => child.once('close', resolve)); assert.equal(code, 1);
++    }
++  } finally { rmSync(s.root, { recursive: true, force: true }); }
++});
++
++for (const action of ['abort', 'timeout', 'shutdown']) test(action + ' cleans descendants after the relay parent exits', { timeout: 26000 }, async () => {
++  const s = setup(), c = client(s);
++  const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
++  try {
++    const call = c.run('orphan', { mode: 'orphan' }, { relayTimeoutSeconds: action === 'timeout' ? 1 : 90 });
++    const rootExit = join(s.state, 'orphan', 'relay-exit.json'), pidFile = join(s.artifacts, 'orphan', 'child.pid');
++    await until(() => existsSync(rootExit));
++    assert.equal(JSON.parse(readFileSync(rootExit)).exitCode, 0);
++    const pid = Number(readFileSync(pidFile)); assert.equal(alive(pid), true);
++    assert.equal(c.messages.filter(message => message.id === call.id).length, 0, 'parent exit and result file do not complete the owned tree');
++    if (action === 'shutdown') await c.close();
++    else {
++      const response = action === 'abort' ? await c.tool('delegate_abort', { runId: 'orphan' }).promise : await call.promise;
++      const value = outcome(response); assert.equal(value.adapterStatus, action === 'abort' ? 'aborted' : 'adapter_timeout');
++      assert.equal(value.resultText, 'parent finished, owned descendant still alive');
++    }
++    await until(() => !alive(pid)); assert.equal(alive(unrelated.pid), true, 'unrelated process survives');
++    if (action === 'shutdown') assert.equal(JSON.parse(readFileSync(join(s.state, 'orphan', 'outcome.json'))).adapterStatus, 'aborted');
++  } finally { unrelated.kill(); await clean(s, c); }
++});
++test('an early result never completes a live relay; cancellation at completion stays recoverable', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const call = c.run('early', { earlyResult: true, delayMs: 1000 });
++    await until(() => existsSync(join(s.artifacts, 'early', 'result.json')));
++    assert.equal(c.messages.length, 0);
++    await until(() => existsSync(join(s.state, 'early', 'relay-exit.json')));
++    c.child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: call.id } }) + '\n');
++    const value = outcome(await c.tool('delegate_wait', { runId: 'early' }).promise);
++    assert.equal(value.adapterStatus, 'completed'); assert.equal(value.resultText, readFileSync(value.resultPath, 'utf8'));
++    assert.ok(c.messages.filter(message => message.id === call.id).length <= 1);
++  } finally { await clean(s, c); }
++});
++test('timeout near final descendant exit cannot report completion with a surviving process', { timeout: 26000 }, async () => {
++  const s = setup(), c = client(s);
++  try {
++    const call = c.run('boundary', { mode: 'orphan', childLifetime: 13000 }, { relayTimeoutSeconds: 1 });
++    const value = outcome(await call.promise);
++    assert.ok(['completed', 'adapter_timeout'].includes(value.adapterStatus));
++    const pid = Number(readFileSync(join(s.artifacts, 'boundary', 'child.pid'))); await until(() => !alive(pid));
++    assert.equal(value.resultText, 'parent finished, owned descendant still alive');
++  } finally { await clean(s, c); }
++});
++test('shutdown racing relay completion persists exactly one valid terminal outcome', async () => {
++  const s = setup(), c = client(s);
++  try {
++    c.run('closing', { delayMs: 100 }); await until(() => existsSync(join(s.artifacts, 'closing', 'received.json')));
++    await c.close(); const value = JSON.parse(readFileSync(join(s.state, 'closing', 'outcome.json')));
++    assert.ok(['completed', 'aborted'].includes(value.adapterStatus));
++    const next = client(s);
++    try { assert.deepEqual(outcome(await next.tool('delegate_wait', { runId: 'closing' }).promise), value); }
++    finally { await next.close(); }
++  } finally { await clean(s, c); }
++});
++
++test('missing registry fails startup with actionable setup guidance', async () => {
++  const child = spawn(process.execPath, [SERVER], { env: { ...process.env, CODEX_BACKGROUND_REGISTRY: '' }, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
++  let stdout = '', stderr = '';
++  child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
++  const code = await new Promise(resolve => child.once('close', resolve));
++  assert.equal(code, 1); assert.equal(stdout, ''); assert.match(stderr, /Missing CODEX_BACKGROUND_REGISTRY/);
++});
++
++test('abort racing ownership startup stays terminal and cannot leave a live implementer', async () => {
++  const s = setup(), c = client(s);
++  try {
++    const call = c.run('startup', { mode: 'stuck' });
++    const value = outcome(await c.tool('delegate_abort', { runId: 'startup' }).promise);
++    assert.equal(value.adapterStatus, 'aborted'); assert.equal(outcome(await call.promise).adapterStatus, 'aborted');
++    const pidFile = join(s.artifacts, 'startup', 'child.pid');
++    if (existsSync(pidFile)) await until(() => !alive(Number(readFileSync(pidFile))));
++    assert.deepEqual(outcome(await c.tool('delegate_wait', { runId: 'startup' }).promise), value);
++  } finally { await clean(s, c); }
++});
++
++test('unexpected supervisor exit cleans detached descendants after relay exit', { timeout: 20000 }, async () => {
++  const s = setup(), c = client(s);
++  const unrelated = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { windowsHide: true, stdio: 'ignore' });
++  try {
++    const call = c.run('lost-anchor', { mode: 'orphan' });
++    await until(() => existsSync(join(s.state, 'lost-anchor', 'relay-exit.json')));
++    const pid = Number(readFileSync(join(s.artifacts, 'lost-anchor', 'child.pid')));
++    assert.equal(alive(pid), true);
++    const anchor = JSON.parse(readFileSync(join(s.state, 'lost-anchor', 'supervisor.json'))).pid;
++    process.kill(anchor, 'SIGKILL');
++    const value = outcome(await call.promise);
++    assert.equal(value.adapterStatus, 'failed');
++    if (process.platform === 'linux') assert.equal(alive(pid), false, 'completion waits for native ownership closure');
++    await until(() => !alive(pid));
++    assert.equal(alive(unrelated.pid), true);
++    assert.equal(value.resultText, 'parent finished, owned descendant still alive');
++    assert.deepEqual(outcome(await c.tool('delegate_abort', { runId: 'lost-anchor' }).promise), value);
++  } finally { unrelated.kill(); await clean(s, c); }
++});
 diff --git a/codex-background/scripts/summary.mjs b/codex-background/scripts/summary.mjs
 new file mode 100644
-index 0000000..13f2e17
+index 0000000..58dba6e
 --- /dev/null
 +++ b/codex-background/scripts/summary.mjs
-@@ -0,0 +1,48 @@
+@@ -0,0 +1,50 @@
 +/** Provider-neutral view of a closed run. The relay's own result.json stays untouched beside it. */
 +import { closeSync, fstatSync, openSync, readSync } from 'node:fs';
 +const FAILURES = [
@@ -987,9 +2597,59 @@ index 0000000..13f2e17
 +    // Already modified before the run: the worker may or may not have edited these too.
 +    dirtyBeforeRun: touched && before ? touched.filter(line => before.includes(line)) : null,
 +    usage: relay.usage ?? null, cost: relay.totalCostUsd ?? relay.cost ?? null,
++    // true: a run asked to be read-only changed files. null: the relay did not or could not check.
++    readOnlyViolation: typeof relay.readOnlyViolation === 'boolean' ? relay.readOnlyViolation : null,
 +    failure: failure(outcome, relay),
 +    reviewRequired: true, verification: 'not verified: review the diff and rerun the checks',
 +  };
++}
+diff --git a/codex-background/scripts/supervisor.mjs b/codex-background/scripts/supervisor.mjs
+new file mode 100644
+index 0000000..b635939
+--- /dev/null
++++ b/codex-background/scripts/supervisor.mjs
+@@ -0,0 +1,42 @@
++#!/usr/bin/env node
++// Keep an ownership anchor alive until the registered relay and its descendants exit.
++import { spawn, spawnSync } from 'node:child_process';
++import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
++import { join } from 'node:path';
++import { fileURLToPath } from 'node:url';
++const spec = JSON.parse(readFileSync(process.argv[2], 'utf8'));
++const exitPath = join(spec.runDirectory, 'relay-exit.json');
++const outcomePath = join(spec.runDirectory, 'owner-outcome.json');
++function record(path, value) { writeFileSync(path + '.tmp', JSON.stringify(value), { mode: 0o600 }); renameSync(path + '.tmp', path); }
++record(join(spec.runDirectory, 'supervisor.json'), { pid: process.pid });
++if (process.platform === 'win32') {
++  const systemRoot = process.env.SystemRoot || process.env.WINDIR;
++  if (!systemRoot) throw Error('Windows system directory unavailable');
++  const owner = spawn(join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'), ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(readFileSync(new URL('./windows-job.ps1', import.meta.url), 'utf8'), 'utf16le').toString('base64')], { env: { ...process.env, CODEX_BACKGROUND_OWNER_SPEC: process.argv[2], CODEX_BACKGROUND_OWNER_HELPER: fileURLToPath(new URL('./windows-job.cs', import.meta.url)) }, windowsHide: true, stdio: 'inherit' });
++  owner.once('error', error => { record(outcomePath, { error: error.message }); process.exitCode = 1; });
++  owner.once('exit', (code, signal) => {
++    record(outcomePath, { ownerExitCode: code, ownerSignal: signal, ...(!existsSync(exitPath) ? { error: 'Windows job owner could not initialize or finish; inspect stderr.log' } : {}) });
++    process.exitCode = code === 0 || existsSync(exitPath) ? 0 : 1;
++  });
++} else if (process.platform === 'linux') {
++  let owner, stopping = false;
++  // Reserve the group identity and forward a stop that races compilation/owner startup.
++  process.on('SIGTERM', () => { stopping = true; owner?.kill('SIGTERM'); });
++  const executable = join(spec.runDirectory, 'linux-owner');
++  const compiled = spawnSync('/usr/bin/cc', ['-O2', '-Wall', '-Wextra', '-Werror', fileURLToPath(new URL('./linux-owner.c', import.meta.url)), '-o', executable], { encoding: 'utf8', timeout: 10000 });
++  if (compiled.error || compiled.status !== 0) {
++    record(outcomePath, { error: 'Linux ownership helper requires /usr/bin/cc: ' + (compiled.error?.message || compiled.stderr) });
++    process.exitCode = 1;
++  } else {
++    owner = spawn(executable, [spec.runDirectory, String(process.pid), spec.node, spec.relayPath, ...spec.argv], { cwd: spec.workspace, stdio: 'inherit' });
++    if (stopping) owner.kill('SIGTERM');
++    owner.once('error', error => { record(outcomePath, { error: error.message }); process.exitCode = 1; });
++    owner.once('exit', (code, signal) => {
++      record(outcomePath, { ownerExitCode: code, ownerSignal: signal, ...(code !== 0 ? { error: 'Linux ownership helper failed; inspect stderr.log' } : {}) });
++      process.exitCode = code === 0 ? 0 : 1;
++    });
++  }
++} else {
++  record(outcomePath, { error: 'Safe process-tree ownership is supported on Windows and Linux only' });
++  process.exitCode = 1;
 +}
 diff --git a/codex-background/scripts/wake.mjs b/codex-background/scripts/wake.mjs
 new file mode 100644
@@ -1049,12 +2709,99 @@ index 0000000..5507cd1
 +    child.once('close', code => { clearTimeout(limit); done(code === 0 ? { status: 'queued' } : { status: 'failed', reason: `codex queue exited ${code}: ${text.trim()}` }); });
 +  });
 +}
+diff --git a/codex-background/scripts/windows-job.cs b/codex-background/scripts/windows-job.cs
+new file mode 100644
+index 0000000..f282d9c
+--- /dev/null
++++ b/codex-background/scripts/windows-job.cs
+@@ -0,0 +1,67 @@
++// Kernel job ownership survives relay-parent exit. No PID discovery or adoption.
++using System;
++using System.ComponentModel;
++using System.IO;
++using System.Runtime.InteropServices;
++using System.Text;
++using System.Threading;
++public static class DelegateJobOwner {
++  [StructLayout(LayoutKind.Sequential)] struct IO_COUNTERS { public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount; }
++  [StructLayout(LayoutKind.Sequential)] struct BASIC_LIMIT { public long PerProcessUserTimeLimit, PerJobUserTimeLimit; public uint LimitFlags; public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize; public uint ActiveProcessLimit; public UIntPtr Affinity; public uint PriorityClass, SchedulingClass; }
++  [StructLayout(LayoutKind.Sequential)] struct EXTENDED_LIMIT { public BASIC_LIMIT BasicLimitInformation; public IO_COUNTERS IoInfo; public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed; }
++  [StructLayout(LayoutKind.Sequential)] struct ACCOUNTING { public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime; public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses; }
++  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct STARTUPINFO { public uint cb; public string reserved, desktop, title; public uint x, y, xSize, ySize, xCount, yCount, fill, flags; public ushort show, reservedSize; public IntPtr reservedBytes, stdin, stdout, stderr; }
++  [StructLayout(LayoutKind.Sequential)] struct PROCESS_INFORMATION { public IntPtr process, thread; public uint processId, threadId; }
++  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
++  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int info, ref EXTENDED_LIMIT limits, uint size);
++  [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int info, out ACCOUNTING counts, uint size, IntPtr length);
++  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
++  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcess(string app, StringBuilder command, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string cwd, ref STARTUPINFO startup, out PROCESS_INFORMATION process);
++  [DllImport("kernel32.dll", SetLastError = true)] static extern uint ResumeThread(IntPtr thread);
++  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
++  [DllImport("kernel32.dll")] static extern uint WaitForSingleObject(IntPtr handle, uint milliseconds);
++  [DllImport("kernel32.dll")] static extern IntPtr GetStdHandle(int id);
++  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
++  [DllImport("kernel32.dll")] static extern bool TerminateProcess(IntPtr process, uint code);
++  static void Require(bool okay) { if (!okay) throw new Win32Exception(Marshal.GetLastWin32Error()); }
++  static string Quote(string value) {
++    var text = new StringBuilder("\""); int slashes = 0;
++    foreach (char c in value) {
++      if (c == '\\') { slashes++; continue; }
++      text.Append('\\', c == '"' ? slashes * 2 + 1 : slashes); text.Append(c); slashes = 0;
++    }
++    text.Append('\\', slashes * 2); return text.Append('"').ToString();
++  }
++  public static int Run(string node, string[] args, string cwd, string exitPath) {
++    IntPtr job = CreateJobObject(IntPtr.Zero, null); Require(job != IntPtr.Zero);
++    PROCESS_INFORMATION process = new PROCESS_INFORMATION(); bool assigned = false;
++    try {
++      var limits = new EXTENDED_LIMIT(); limits.BasicLimitInformation.LimitFlags = 0x2000; // KILL_ON_JOB_CLOSE, no breakaway.
++      Require(SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf(typeof(EXTENDED_LIMIT))));
++      var startup = new STARTUPINFO(); startup.cb = (uint)Marshal.SizeOf(typeof(STARTUPINFO)); startup.flags = 0x100;
++      startup.stdin = GetStdHandle(-10); startup.stdout = GetStdHandle(-11); startup.stderr = GetStdHandle(-12);
++      var command = new StringBuilder(Quote(node)); foreach (string arg in args) command.Append(" ").Append(Quote(arg));
++      Require(CreateProcess(node, command, IntPtr.Zero, IntPtr.Zero, true, 4 | 0x08000000, IntPtr.Zero, cwd, ref startup, out process));
++      Require(AssignProcessToJobObject(job, process.process)); assigned = true;
++      Require(ResumeThread(process.thread) != UInt32.MaxValue);
++      uint code = 1; bool rootExited = false;
++      for (;;) {
++        uint waited = WaitForSingleObject(process.process, 100);
++        if (waited == UInt32.MaxValue) throw new Win32Exception(Marshal.GetLastWin32Error());
++        if (!rootExited && waited == 0) {
++          Require(GetExitCodeProcess(process.process, out code)); rootExited = true;
++          File.WriteAllText(exitPath + ".tmp", "{\"exitCode\":" + code + ",\"signal\":null}");
++          File.Move(exitPath + ".tmp", exitPath);
++        }
++        ACCOUNTING counts; Require(QueryInformationJobObject(job, 1, out counts, (uint)Marshal.SizeOf(typeof(ACCOUNTING)), IntPtr.Zero));
++        if (rootExited && counts.ActiveProcesses == 0) return unchecked((int)code);
++        if (rootExited) Thread.Sleep(100);
++      }
++    } finally {
++      if (!assigned && process.process != IntPtr.Zero) TerminateProcess(process.process, 1);
++      if (process.thread != IntPtr.Zero) CloseHandle(process.thread);
++      if (process.process != IntPtr.Zero) CloseHandle(process.process);
++      CloseHandle(job); // Kills members even if their original parent has already exited.
++    }
++  }
++}
+diff --git a/codex-background/scripts/windows-job.ps1 b/codex-background/scripts/windows-job.ps1
+new file mode 100644
+index 0000000..75722f1
+--- /dev/null
++++ b/codex-background/scripts/windows-job.ps1
+@@ -0,0 +1,8 @@
++$SpecPath = $env:CODEX_BACKGROUND_OWNER_SPEC
++$ErrorActionPreference = 'Stop'
++# The C# helper uses only inbox kernel APIs. No external package or executable discovery.
++Add-Type -LiteralPath $env:CODEX_BACKGROUND_OWNER_HELPER
++$spec = Get-Content -LiteralPath $SpecPath -Raw -Encoding UTF8 | ConvertFrom-Json
++$relayArgs = @([string]$spec.relayPath) + @($spec.argv | ForEach-Object { [string]$_ })
++$code = [DelegateJobOwner]::Run([string]$spec.node, [string[]]$relayArgs, [string]$spec.workspace, (Join-Path $spec.runDirectory 'relay-exit.json'))
++exit $code
 diff --git a/codex-background/scripts/workers.mjs b/codex-background/scripts/workers.mjs
 new file mode 100644
-index 0000000..779cfc5
+index 0000000..37a2bb5
 --- /dev/null
 +++ b/codex-background/scripts/workers.mjs
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,63 @@
 +/** Structured run options -> each relay's own flags. Nothing is guessed: an unmapped option is refused. */
 +const std = { model: '--model', effort: '--effort', readOnly: '--read-only', session: '--session', resumeLast: '--resume-last' };
 +const omit = (...keys) => Object.fromEntries(Object.entries(std).filter(([key]) => !keys.includes(key)));
@@ -1111,6 +2858,7 @@ index 0000000..779cfc5
 +export function isReadOnly(worker, args) {
 +  const after = flag => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
 +  if (args.some(arg => /^--(dangerously|yolo|force)/.test(arg))) return false;
++  if (worker === 'agy') return false; // Its read-only run sandboxes the terminal, but the Edit tool can still write.
 +  if (['codex', 'grok'].includes(worker) && args.includes('--sandbox')) return after('--sandbox') === 'read-only';
 +  if (worker === 'opencode' && args.includes('--agent')) return after('--agent') === 'plan';
 +  if (worker === 'zcode' && args.includes('--mode')) return after('--mode') === 'plan';
@@ -1118,19 +2866,14 @@ index 0000000..779cfc5
 +  return Boolean(flag && args.includes(flag));
 +}
 diff --git a/opencode-delegate/SKILL.md b/opencode-delegate/SKILL.md
-index 3273fcb..7a1a0c9 100644
+index 27fac26..95600ab 100644
 --- a/opencode-delegate/SKILL.md
 +++ b/opencode-delegate/SKILL.md
-@@ -75,12 +75,13 @@ commit (you will). Keep one task per brief. Full guidance and a template:
+@@ -74,6 +74,15 @@ commit (you will). Keep one task per brief. Full guidance and a template:
+ 
  ### 2. Dispatch
  
- For **Codex orchestration of background work**, install and configure the separate
--**codex-background** support utility first. If its MCP tools or registry are missing, stop and
--report the setup requirement; do not silently fall back to model-driven polling. Then invoke its
--registered `delegate_run` MCP tool once in place of the shell example below.
--Follow that skill for structured common arguments, unchanged provider flags and reattachment by
--runId. Keep the request pending until completion, then continue this skill's review and landing
--steps. Other orchestrators keep the shell workflow below.
++For **Codex orchestration of background work**, install and configure the separate
 +**codex-background** support utility first. If its MCP tools or registry are missing, report the
 +setup requirement. When the conversation must stay available, use `delegate_submit` with
 +`implementer: "opencode"`. It starts this skill's registered CLI relay directly. Save and return the
@@ -1138,32 +2881,32 @@ index 3273fcb..7a1a0c9 100644
 +reload the MCP server or start a fresh Codex session. Use `delegate_run` only when the caller chooses
 +to wait in the current turn. Follow the support skill for structured arguments, unchanged provider
 +flags and recovery. Other orchestrators keep the shell workflow below.
- 
++
  Send the brief to OpenCode with the bundled helper. It wraps `opencode run`, captures the run, and
  writes a structured `result.json` — so your only job is "run a command, read a file." (`<skill-dir>`
-@@ -93,6 +94,7 @@ substitute the directory above it.)
+ below is this skill's installed directory — the folder containing this `SKILL.md`. Claude Code prints
+@@ -85,6 +94,7 @@ substitute the directory above it.)
  node "<skill-dir>/scripts/relay.mjs" --brief brief.txt --model <provider/model> --cd /path/to/repo
  # --model (or a --lane that sets model) is required on a fresh run
  # fleet lane from delegate-setup:           add --lane <name>  (dials apply; flags still win)
 +# private OpenCode 2.x server for this run: add --standalone
+ # per-orchestrator fleet (delegate-setup):  export DELEGATE_ORCHESTRATOR=<identity>  (identifies
+ #                                           this orchestrating agent; relays never guess it)
  # read-only (review/diagnosis, no edits):   add --read-only   (uses the plan agent)
- # continue the previous OpenCode session:   add --resume-last  (delta brief only; keeps the model)
- # hard time limit (watchdog):               add --timeout 2h  (default: off; implementation runs routinely need 1-2h)
-@@ -105,8 +107,11 @@ repo under review stays clean. It **never commits** — see step 5. Mechanics, f
+@@ -100,6 +110,12 @@ repo under review stays clean. It **never commits** — see step 5. Mechanics, f
  
  ### 3. Wait for completion
  
--Codex using codex-background keeps the original MCP request pending: no model-driven sleep,
--status or log polling. Use `delegate_wait` only to reattach after an interrupted request.
 +For a submitted Codex run, call `delegate_result` once by `runId` when its completion message starts a
 +turn, or when the caller asks. An in-progress response returns control again. A terminal
 +response proceeds to review. A submission receipt does not imply completion.
 +For a blocking `delegate_run`, keep the request pending and use `delegate_wait` only to reattach after
 +interruption. In both modes avoid model-driven sleep, status or log polling.
- 
++
  The helper blocks until OpenCode finishes, so back it with whatever your orchestrator offers and resume
  when it returns:
-@@ -125,15 +130,20 @@ the `finalMessage` field in `result.json` (also printed in full on stdout betwee
+ 
+@@ -117,15 +133,20 @@ the `finalMessage` field in `result.json` (also printed in full on stdout betwee
  
  ### 4. Review — do not trust the self-report
  
@@ -1305,7 +3048,7 @@ index d1ae519..604bc26 100644
  </structured_output_contract>
  ```
 diff --git a/opencode-delegate/scripts/relay.mjs b/opencode-delegate/scripts/relay.mjs
-index 9189387..acb531b 100644
+index 5e7158f..34bc5d0 100644
 --- a/opencode-delegate/scripts/relay.mjs
 +++ b/opencode-delegate/scripts/relay.mjs
 @@ -45,6 +45,7 @@
@@ -1315,32 +3058,37 @@ index 9189387..acb531b 100644
 + *   --standalone            Use a private OpenCode 2.x server for this run.
   *   --pure                  Run OpenCode without external plugins (cleaner event stream).
   *                           1.x only; rejected on 2.x, which dropped the flag.
-  *   --timeout <dur>         Relay-side watchdog (default: off). Durations use h/m/s
-@@ -208,6 +209,7 @@ function parseArgs(argv) {
+  *   --isolated              Run on a private server (--standalone) without the user's global
+@@ -227,6 +228,7 @@ function parseArgs(argv) {
      auto: true,
      resumeLast: false,
      session: null,
 +    standalone: false,
      pure: false,
-     timeout: null,
-     outDir: null,
-@@ -237,6 +239,7 @@ function parseArgs(argv) {
+     isolated: false,
+     keepPlugins: [],
+@@ -259,6 +261,7 @@ function parseArgs(argv) {
        case "--no-auto": opts.auto = false; break;
        case "--resume-last": opts.resumeLast = true; break;
        case "--session": opts.session = next(); break;
 +      case "--standalone": opts.standalone = true; break;
        case "--pure": opts.pure = true; break;
-       case "--timeout": opts.timeout = next(); flagged.add("timeout"); break;
-       case "--out-dir": opts.outDir = resolve(next()); break;
-@@ -400,6 +403,7 @@ function timestamp() {
+       case "--isolated": opts.isolated = true; break;
+       case "--keep-plugin": opts.keepPlugins.push(next()); break;
+@@ -449,10 +452,11 @@ function timestamp() {
  
  function buildArgv(opts, version) {
    const argv = ["run", "--format", "json"];
 +  if (opts.standalone) argv.push("--standalone");
    if (opts.pure) argv.push("--pure");
+   // Without --standalone, `run` attaches to the shared background service, whose plugins
+   // and config were loaded from the service's own environment, not this child's.
+-  if (opts.isolated) argv.push("--standalone");
++  if (opts.isolated && !opts.standalone) argv.push("--standalone");
    // Resume continues an existing session; --session pins a specific id, otherwise
    // --continue picks up the most recent one. OpenCode selects the agent for each
-@@ -739,6 +743,9 @@ function main() {
+   // prompt, so preserve the relay's requested autonomy on resumed turns too.
+@@ -846,6 +850,9 @@ function main() {
    if (opts.variant && !opts.model && opencodeJoinsVariant(probe.version)) {
      fail("--variant needs --model on opencode 2.x: the variant joins the model value as provider/model#variant");
    }
@@ -1349,4 +3097,4 @@ index 9189387..acb531b 100644
 +  }
    // 2.x dropped --pure from `opencode run` (same version gate as the variant dial).
    if (opts.pure && opencodeJoinsVariant(probe.version)) {
-     fail("--pure is not supported on opencode 2.x: `opencode run` dropped the flag and has no replacement; drop --pure");
+     fail("--pure is not supported on opencode 2.x: `opencode run` dropped the flag; use --isolated");

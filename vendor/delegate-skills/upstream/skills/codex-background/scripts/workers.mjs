@@ -54,6 +54,7 @@ export function workerArgs(worker, options, relayArgs) {
 export function isReadOnly(worker, args) {
   const after = flag => { const i = args.indexOf(flag); return i < 0 ? undefined : args[i + 1]; };
   if (args.some(arg => /^--(dangerously|yolo|force)/.test(arg))) return false;
+  if (worker === 'agy') return false; // Its read-only run sandboxes the terminal, but the Edit tool can still write.
   if (['codex', 'grok'].includes(worker) && args.includes('--sandbox')) return after('--sandbox') === 'read-only';
   if (worker === 'opencode' && args.includes('--agent')) return after('--agent') === 'plan';
   if (worker === 'zcode' && args.includes('--mode')) return after('--mode') === 'plan';

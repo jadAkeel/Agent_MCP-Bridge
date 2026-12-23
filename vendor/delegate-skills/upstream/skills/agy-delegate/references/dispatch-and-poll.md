@@ -30,7 +30,7 @@ Options:
 | --- | --- |
 | `--brief <file>` | The brief. Omit it to read the brief from stdin before passing it to `agy --print`. |
 | `--cd <dir>` | Working root for Antigravity (default: current directory). |
-| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. |
+| `--lane <name>` | Fleet lane from `delegate-setup` config. Applies that lane's dials; fails if the lane's `implementer` is not this relay. Explicit dial flags win. Per-orchestrator global fleets: export `DELEGATE_ORCHESTRATOR=<identity>` with the dispatch — the relay passes its environment to the fleet resolver, never guessing the identity from the implementer key, and an invalid or unconfigured selector exits 2 before the implementer starts. See the delegate-setup fleet schema. |
 | `--model <name>` | Antigravity model label. Optional; a fresh run can use Antigravity's configured default. |
 | `--effort <level>` | Reasoning effort: `low`, `medium`, or `high` (passed as agy's own `--effort`). |
 | `--project <id>` | Use an existing Antigravity project. |
@@ -38,7 +38,7 @@ Options:
 | `--resume-last` | Continue the most recent Antigravity conversation; send only the delta brief. |
 | `--conversation <id>` | Continue a specific Antigravity conversation; send only the delta brief. |
 | `--sandbox` | Enable Antigravity's terminal sandbox for the run. |
-| `--read-only` | Run under agy's sandbox with tool approval auto-granted inside it (`--sandbox --dangerously-skip-permissions`); reads and writes are both confined to the workspace — a write appears to succeed to the agent but is overlaid and discarded. Mutually exclusive with `--dangerously-skip-permissions` as a flag (that flag alone, without the sandbox, is full access). |
+| `--read-only` | Request headless review with `--sandbox --dangerously-skip-permissions`. The terminal sandbox covers shell commands. Direct file tools can modify the working tree. Inspect `readOnlyViolation` after dispatch. |
 | `--dangerously-skip-permissions` | Pass Antigravity's permission-bypass flag; mutually exclusive with `--read-only`. Never use this unless the human explicitly accepts it. |
 | `--print-timeout <duration>` | Timeout agy itself applies to print mode (default: `30m`). |
 | `--timeout <dur>` | Relay-side watchdog (e.g. `30m`); overrides the default of `--print-timeout` plus a 60s grace. On expiry the agy process tree is killed and `result.json` gets `status: "timeout"`. Set it explicitly when agy may hang past its own print timeout. Malformed, zero, and out-of-range durations are rejected; the maximum is `596h31m23s`. |
@@ -60,6 +60,14 @@ touched-files report shows only Antigravity's edits and nothing of the helper's 
 - `signal` - the signal that killed the child, otherwise `null`
 - `agyVersion` - inferred from `agy changelog` when available
 - `projectId` / `conversationId` - parsed from the Antigravity log when present
+- `agentMode` / `toolPermission` - the agent mode (`auto`, `accept-edits`, or `default`) and
+  `toolPermission` setting agy logged for the run; `null` when the log lacks them. A write run that
+  shows `agentMode: "default"` could not edit headlessly - see
+  [Agent mode for write runs](#agent-mode-for-write-runs)
+- `deniedTool` - the tool agy auto-denied in headless `--print` (from stderr's
+  `a tool required the "…" permission` sentinel, or from `agy.log`'s
+  `soft-denying tool confirmation "…"` line). Present only when a denial was detected. `McpTool`
+  means Auto mode did not cover MCP; see [MCP tools in print mode](#mcp-tools-in-print-mode)
 - `finalMessage` - Antigravity's stdout response
 - `touchedFiles` - `git status --porcelain` lines in the working root: your review starting point.
   `null` (not `[]`) when git cannot report; `[]` means git ran and the tree is clean
@@ -69,8 +77,10 @@ touched-files report shows only Antigravity's edits and nothing of the helper's 
 - `workdir`, `model`, `effort`, `stallTimeout` (the `--stall-timeout` you passed, or `null`), `project` (the `--project` you passed, vs `projectId` parsed from the log),
   `sandbox`, `readOnly`, `dangerouslySkipPermissions`, `resumed` (true for a `--resume-last` or `--conversation`
   run), `startedAt`, `finishedAt`
-- `stderrTail` - last ~20 stderr lines; present on every run that did not complete (`failed`, `timeout`, `stalled`, `aborted`), except a launch failure, which reports `failed` with no `stderrTail`; also present when `finalMessage` is empty so diagnostics are not discarded
-- `error` - present on a launch failure, `timeout`, `stalled`, `aborted`, headless permission denial, silent no-op, or abandoned background tasks without edits
+- `stderrTail` - last ~20 stderr lines; present on every run that did not complete (`failed`, `timeout`, `stalled`, `aborted`), except a launch failure, which reports `failed` with no `stderrTail`; also present when `finalMessage` is empty so diagnostics are not discarded. When stderr is empty after a log-detected permission denial, the matching `agy.log` lines (soft-deny, still-connecting) are copied here
+- `error` - present on a launch failure, `timeout`, `stalled`, `aborted`, headless permission denial
+  (including an MCP soft-deny that only appears in `agy.log`), silent no-op, abandoned background
+  tasks without edits, or an `agy.log` line that MCP server(s) were still connecting after a wait
 
 The helper also prints a summary to stdout and normally exits with Antigravity's exit code. It forces
 exit 1 when Antigravity exits 0 after a detected headless permission denial or with neither a final
@@ -116,14 +126,23 @@ process has exited and `result.json` is written.
 - **`status: failed` with `signal: "SIGKILL"`:** the host ended the child - commonly the OOM killer
   or a supervisor timeout, not an implementer error. Free up host memory or split the task into
   smaller briefs, then re-dispatch.
-- **`status: failed`:** read `result.json`'s `stderrTail`, `stderrPath`, and `logPath` for the cause.
-  Common causes: auth lapse, an unknown model label, timeout, or a permission the run needed.
+- **`status: failed`:** read `result.json`'s `error`, `deniedTool`, `stderrTail`, `stderrPath`, and
+  `logPath` for the cause. Common causes: auth lapse, an unknown model label, timeout, or a
+  permission the run needed (including MCP).
 - **Headless write permission denied:** the relay detects Antigravity's `no output produced ...
   auto-denied` stderr sentinel, reports `status: failed`, preserves `stderrTail`, and exits 1.
+  Check `agentMode` and `toolPermission` first: `default` means Auto mode did not engage, and
+  `strict` makes every tool ask even in Auto ([Agent mode for write runs](#agent-mode-for-write-runs)).
   Allow-rule matching and location vary by `agy` version and platform — a bare `command(<name>)` rule
   was insufficient on Windows/agy 1.2.5 but did work on macOS/agy 1.2.0 — so measure before assuming;
   see [Permission engine traps](#permission-engine-traps) below before re-dispatching or asking to use
   `--dangerously-skip-permissions`.
+- **Headless MCP tool denied:** Auto mode does not auto-approve MCP. `--print` often soft-denies the
+  first `McpTool` with empty stderr and no final message; the cause is `Print mode: soft-denying tool
+  confirmation "McpTool"` in `agy.log`. The relay copies that into `deniedTool`, `error`, and
+  `stderrTail`. See [MCP tools in print mode](#mcp-tools-in-print-mode). An `agy.log` line
+  `MCP: N server(s) still connecting after …` is appended to `error` as well — a server marked
+  `"disabled": true` in `mcp_config.json` can still block startup for that wait; remove the entry.
 - **Empty `finalMessage`:** a run with edits may still be correct - check `touchedFiles`, the diff, and
   the preserved `stderrTail`. With no observable edits, the relay reports `status: failed` rather than
   claiming completion. To get a report next time, add a `<structured_output_contract>` block (see
@@ -134,10 +153,12 @@ process has exited and `result.json` is written.
 Under the hood the helper runs roughly:
 
 ```bash
-agy --new-project --add-dir <repo> --print-timeout 30m --print=<brief>
-agy --continue --print-timeout 30m --print=<delta brief>
-agy --conversation <id> --print-timeout 30m --print=<delta brief>
+agy --new-project --add-dir <repo> --settings '{"agentMode":"auto"}' --print-timeout 30m --print=<brief>
+agy --continue --settings '{"agentMode":"auto"}' --print-timeout 30m --print=<delta brief>
+agy --conversation <id> --settings '{"agentMode":"auto"}' --print-timeout 30m --print=<delta brief>
 ```
+
+`--read-only` and `--dangerously-skip-permissions` runs pass no `--settings`.
 
 `agy --print` requires the prompt as a flag argument, so keep briefs focused. The relay still accepts
 stdin or `--brief <file>` for your convenience; it reads the text first, then passes it to `agy` as
@@ -150,6 +171,63 @@ caps a single argument), so have `agy` read large context from the workspace ins
 
 The helper never commits - by design, not omission. The robust contract is: Antigravity edits the
 working tree, the orchestrator reviews and commits. See [review-and-land.md](review-and-land.md).
+
+## Agent mode for write runs
+
+A headless write run only edits when `agy` runs it in its **Auto** agent mode, which approves edits
+inside the workspace and runs commands in the terminal sandbox. In the **default** mode every file
+edit and every shell command needs a prompt; `--print` cannot prompt, so `agy` soft-denies the first
+one and the turn ends with no output and no edits (`write_file` or `command` in the denial).
+
+`agy` starts a headless run in Auto only when no `agentMode` is saved in its settings, so choosing
+Default for `Agent Mode` in `/config` silently stops every later headless run from editing. The relay
+therefore asks for Auto on each write run with `--settings '{"agentMode":"auto"}'`, which `agy`
+merges for that session only and never saves. Two launch alternatives were measured and rejected
+(agy 1.5.10, macOS):
+
+- `--mode auto`: print mode checks it before sign-in, logs `--mode auto is unavailable (rollout flag
+  off)`, and continues in the default mode.
+- `--mode accept-edits`: edits are approved, but the first shell command is soft-denied, even
+  `ls -la`, which ends the turn. A brief that has the agent explore or run gates first lands nothing.
+
+What the relay cannot override: Auto availability is `agy`'s call (its own rollout, your account
+type, and platform; `agy` documents Windows support as limited to Windows 11 24H2 and later for
+personal accounts), and a `toolPermission` of `strict` makes every tool ask, even reads, in any mode.
+Either way the run reports `status: failed` with `agentMode` / `toolPermission` naming the cause.
+Then use allow-rules (below) or, with the human's explicit approval, `--dangerously-skip-permissions`.
+
+Auto still leaves **MCP tools** at Ask. A write run that calls an MCP server will be soft-denied in
+`--print` unless an `mcp(...)` allow-rule covers it or the human approved
+`--dangerously-skip-permissions`. See [MCP tools in print mode](#mcp-tools-in-print-mode).
+
+## MCP tools in print mode
+
+agy's Auto agent mode auto-approves workspace file edits and sandboxed shell commands. Unconfigured
+MCP tools stay at **Ask** (`mcp` default fallback). Headless `--print` cannot prompt, so the first
+MCP call is soft-denied. Reported on agy 1.5.26 (Windows) in issue #194: a write run under the
+relay's default `--settings '{"agentMode":"auto"}'` ran for minutes, then `agy.log` recorded
+`Print mode: soft-denying tool confirmation "McpTool"` and `CancelCascadeInvocation`; agy exited 1
+with no final message and empty stderr. Re-dispatching the same brief with the relay's
+`--dangerously-skip-permissions` let those MCP calls through.
+
+The relay does **not** broaden that by default. It does not pass `mcp(*)`, does not set
+`toolPermission` to `always-proceed`, and does not add `--dangerously-skip-permissions` on a write
+run. When `agy.log` contains the soft-deny line, `result.json` reports `status: failed`,
+`deniedTool` (e.g. `McpTool`), and an `error` that names the allow-rule shape and the bypass flag.
+
+To allow MCP in a headless run, pick one (narrowest first), with the human's approval for anything
+broader than a targeted rule:
+
+1. **Allow-rule** in agy's settings, e.g. `mcp(server/tool)`, `mcp(server/*)`, or `mcp(*)`. Same
+   config-file caveats as other allow-rules: [Permission engine traps](#permission-engine-traps).
+2. **`--dangerously-skip-permissions`** on the relay — agy's own flag; auto-approves every tool
+   permission request (agy maps this to `toolPermission: always-proceed`). Treat the run as full
+   access. This is the dial already exposed; do not invent a second MCP-only flag.
+
+`agy.log` may also show `MCP: N server(s) still connecting after 5m0s: <name>`. A server left in
+`mcp_config.json` with `"disabled": true` can still be waited on for that interval before any work
+starts. Remove the entry rather than disabling it. `--stall-timeout` only catches this if you set it
+above that wait.
 
 ## Permission engine traps
 
@@ -216,7 +294,9 @@ and blocks the agent's actions entirely. Directory rules are recursive already, 
   Windows path-splitting bug too. `command(*)` (documented in issue #614) is the broader fallback if a
   targeted regex still doesn't match - it approves all command execution, so treat it the same as
   `--dangerously-skip-permissions` for that run.
+- **MCP permissions:** `mcp(server/tool)`, `mcp(server/*)`, or `mcp(*)` — Auto mode does not cover
+  these; see [MCP tools in print mode](#mcp-tools-in-print-mode).
 - **Directory permissions:** Write directory paths literally without a wildcard, e.g. `write_file(C:\path)`.
 
 If settings allow-rules cannot resolve the denial, ask the human before re-dispatching with `--dangerously-skip-permissions`;
-that flag auto-approves every tool permission request and the run must be treated as full access.
+that flag auto-approves every tool permission request, including MCP, and the run must be treated as full access.
