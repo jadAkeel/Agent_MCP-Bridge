@@ -32,6 +32,8 @@ function fixtureEnv(name) {
   return { ...env, CODEX_OPENCODE_ALLOW_EXTERNAL_PLUGINS: "false", CODEX_OPENCODE_SYNC_MANAGED_RUNTIME: "false",
     CODEX_OPENCODE_LOG_LEVEL: "off", CODEX_OPENCODE_OPS_LOG: "off", CODEX_OPENCODE_OPENCODE_LOG_PATH: "off",
     CODEX_OPENCODE_WORKTREE_MODE: "off", CODEX_OPENCODE_QUEUE_MODE: "sqlite",
+    // The host's free memory must not hold the fixture job: macOS runners report very little.
+    CODEX_OPENCODE_MIN_FREE_MEMORY_MB: "0",
     // Pure startup only checks the empty inherited config. No test may run a provider payload.
     CODEX_OPENCODE_EXECUTABLE: path.join(base, "disabled-opencode-fixture") };
 }
